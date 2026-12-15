@@ -2,6 +2,16 @@
 
 本轮使用 DeepSeek-V4.1-Flash-1214 的 Messages 服务和 Claude Code 2.1.310。每台机器维持 256 个任务，H4、H5 各自调度 1,500 条。为接管在途容器，沿用 v8b 的批次目录和样本 ID。不要根据 ID 判断实际镜像版本。
 
+## 新建独立批次
+
+在本目录准备好下面的镜像与 Python 依赖。输入 JSONL 每行提供 id、video（绝对路径）、duration_s、clip_start、clip_seconds、body_instruction，可另附 frames 和 fps。运行前可加 --plan 检查路径。每台使用不同输出目录。命令默认 256 并发，可通过 --concurrency 修改。
+
+```bash
+python3 run_batch.py --items /path/items.jsonl --output /path/new-run --endpoint http://127.0.0.1:18105 --image codemotion:v8c-fps
+```
+
+本地磁盘默认自动压缩，--storage raw 保持完整原样。H5 共享盘请选择 --storage external --state-dir ~/.local/state/codemotion，配合 H4 的 wire.py watch 监听实际输出根目录。原批次接管使用下文的 launch.py。
+
 ## 从仓库运行
 
 在 Linux 主机进入本目录。代码、场景工具、模板与渲染器随仓库提供。需要 Docker、Python 3.10+、模型服务和输入视频。H4/H5 已有基础镜像。离线重建时从 CodeMotion 自己的 env/v8b/kit.tar 加载，镜像包含 Claude CLI、Node、Vite 依赖、FFmpeg、Chromium 和 Playwright。
