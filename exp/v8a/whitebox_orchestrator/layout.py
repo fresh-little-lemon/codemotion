@@ -55,7 +55,8 @@ class OutputLayout:
 
     @property
     def state_db(self) -> Path:
-        return self.root / "batch_state.sqlite3"
+        import os
+        return Path(os.environ.get("CODEMOTION_STATE_DIR", self.root)) / "batch_state.sqlite3"
 
     @property
     def run_dir(self) -> Path:
