@@ -1,0 +1,15 @@
+{
+  "image": "sha256:4980b80908d8dda80032373d097f27204667d8e3fdfb6c43c9982d544641b952",
+  "scaffold": "claude_code",
+  "model_file": "/data/data1/lwm_workspace/gsy/codemotion/exp/v8a/model.private.json",
+  "items_file": "/data/data1/lwm_workspace/gsy/codemotion/exp/v8a/items.jsonl",
+  "goal_file": "/data/data1/lwm_workspace/gsy/codemotion/exp/v8a/goal.txt",
+  "output_dir": "/data/data1/lwm_workspace/gsy/codemotion/data/deepseek-v41-flash-1214/v8a",
+  "concurrency": 1,
+  "max_concurrency": 1,
+  "duration_tolerance_s": 0.25,
+  "watchdog_mode": "shadow",
+  "skip_done": true,
+  "resume_unfinished": true,
+  "completed_artifacts": "keep"
+}
