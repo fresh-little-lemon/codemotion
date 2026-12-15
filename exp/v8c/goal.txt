@@ -1,0 +1,18 @@
+Read the media2threejs skill at /home/node/.claude/skills/media2threejs/SKILL.md and follow its video-scene route. Reconstruct reference clip {clip} as an editable Three.js scene in /home/node/project/scene: ONE camera shot of a lab bench, {clip_seconds:.2f} s. A video model copies your render frame by frame, and a judge compares it with the reference. It punishes most: hands not doing what the real hands do, tools moving apart from the hand, floating arms with no body, objects that jump or vanish, a camera that moves when the reference is locked.
+
+Rules, in priority order:
+1. Camera: match position, angle, FOV, framing. If the reference camera does not move, use ONE fixed pose for the whole clip. Animate it only when the reference pans/zooms/is handheld.
+2. Objects: inventory every visible object first. Right type, shape, size, count, position, from first to last visible frame. Add nothing; never swap types; objects move continuously.
+3. People: copy /opt/lwm-kit/src/*.ts unchanged into scene/src/kit/ and read /opt/lwm-kit/README.md. Every visible hand is createLabHand.{body_instruction} Never build hands, arms, robots or bodies from primitives.
+4. Hand actions matter most. Write an action table from frames every 0.2 s: per hand, start/end (0.1 s), action (reach, grasp, lift, tilt, pour, stir, scoop, pinch, squeeze, rub, release, withdraw, rest), object held, grip, wrist turn. Key hand.track at every change of direction or grip (at least every 0.25 s while moving); repetitive motions get a key at every turn with the real amplitude and rate, never a hover or slow drift. Set wristTwist when the wrist turns. A held tool must tilt when the real one does: pouring with a spoon or bottle means rotating the wrist so the tool leaves horizontal; a tool that stays flat through a pour is a hard error. Hands enter/leave when and where the real ones do.
+5. Held objects: at the grasp call hand.hold(object, {{at, toolPoint, toolAxis}}); at let-go call hand.release(object). Never animate a held object yourself. Report holds in installLwmState's holding().
+6. State: pick-ups, moves, tilts, pours, stirring, liquid levels, color changes, precipitates, bubbles, smoke, flames as simple volumes/particles at the right place and time.
+7. No 2D text (subtitles, logos, label writing, display digits, borders). Flat neutral materials; color only for state, gloves, coat.
+
+registerEntity every object, hand (type 'hand') and body (type 'body'); call installLwmState in main.ts.
+
+Compare your render with the reference side by side every 0.25 s; fix anything that disagrees, above all hand position, grip and timing. Before delivering, `python3 /opt/lwm-kit/tools/precheck.py` must print ok (`--no-hands` if no hand is ever visible; `--camera-moves` only if the reference camera moves). It checks the kit, locked camera, object continuity and held-object attachment.
+
+Deliverable: {results}/whitebox.mp4 made with `whitebox-render`, exactly {clip_seconds:.2f} s. Contract: window.__IMG2THREEJS_READY__ true once built; window.__MEDIA2THREEJS_DURATION__ = length in s; window.__RENDER_AT__(t) poses and renders time t as a pure function of t. `whitebox-render` returns at once; then `whitebox-render --wait`: 0 delivered, 1 FAILED with reason (fix and rerun), 2 still running. You cannot finish until whitebox.mp4 matches the reference length, decodes and shows the scene.
+
+The container has playwright Chromium (swiftshader), numpy, opencv, Node with the Vite template (cp -r keeps node_modules), ffmpeg, ImageMagick; attach frames to your turn to look at them. The reference and skill are read-only; write only under /home/node/project and leave the scene, inventory, action table, review evidence and whitebox.mp4 there.

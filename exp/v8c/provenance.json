@@ -1,0 +1,20 @@
+{
+  "verified_date": "2026-12-11",
+  "source_batch": "/data/lwm_workspace/tsq/v7z_run",
+  "production_run_records": [
+    "20261203T152257Z.json",
+    "20261203T180107Z.json"
+  ],
+  "recorded_code_commit": null,
+  "orchestrator_tree_sha256": "f1965cde53e7e7c6b504ea9b3f9e0e2f6c0e9c466c9930e7df35f596b3808f92",
+  "goal_sha256": "fa8b1e6c01f43b4d95a91605e50e6d70a0b54d775545010dab47a8faa09e92a0",
+  "image_tag": "lwm-scaffold-kit:20261127v6e",
+  "image_ids": {
+    "h3_v7z": "sha256:6f375efe23800d5c3f845d6df351daf337869de6fe58d28e2a9a64ff86c4cde9",
+    "h4": "sha256:4980b80908d8dda80032373d097f27204667d8e3fdfb6c43c9982d544641b952",
+    "h5": "sha256:0fcda82298994713ad868634d1e6188ab1adeae53ab1f890113662c29a0eb826"
+  },
+  "skill_sha256_from_image_label": "ad7d9dd0ef0c8d683578e432b697f62a8d8f5864ba8f7dbecd2e52f0749c6129",
+  "claude_code_version": "2.1.310",
+  "model": "deepseek-v4.1-flash"
+}

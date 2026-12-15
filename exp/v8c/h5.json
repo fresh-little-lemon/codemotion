@@ -1,0 +1,24 @@
+{
+  "image": "codemotion:v8c-fps",
+  "scaffold": "claude_code",
+  "model_file": "model.json",
+  "items_file": "/data/data1/lwm_workspace/gsy/codemotion/data/deepseek-v41-flash-1214/v8b/h5/items.jsonl",
+  "goal_file": "goal.txt",
+  "output_dir": "/data/data1/lwm_workspace/gsy/codemotion/data/deepseek-v41-flash-1214/v8b/h5",
+  "concurrency": 256,
+  "max_concurrency": 256,
+  "duration_tolerance_s": 0.25,
+  "watchdog_mode": "shadow",
+  "skip_done": true,
+  "resume_unfinished": true,
+  "completed_artifacts": "keep",
+  "launch_interval_s": 0.6,
+  "claude_env": {
+    "OMP_NUM_THREADS": "1",
+    "OPENBLAS_NUM_THREADS": "1",
+    "CAPTURE_RETAIN_EXCHANGES": "0"
+  },
+  "effort": "ultracode",
+  "auto_compact_window": 245760,
+  "drop_node_modules": true
+}

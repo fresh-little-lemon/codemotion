@@ -1,0 +1,11 @@
+*
+!whitebox_runtime/
+!lwm-kit-v6e/
+!media2threejs/
+**/__pycache__
+**/.cache
+**/node_modules
+lwm-kit-v6e/tools/eval_batch.sh
+lwm-kit-v6e/tools/watch_v3prod.sh
+lwm-kit-v6e/tools/mkpool_strict.py
+lwm-kit-v6e/tools/export_strict.sh

@@ -1,0 +1,5 @@
+{
+  "model_name": "deepseek-v4.1-flash",
+  "anthropic_base_url": "http://127.0.0.1:18105",
+  "context_window": 262144
+}

@@ -1,0 +1,2 @@
+fastcdc==1.7.0
+zstandard==0.25.0
