@@ -80,6 +80,20 @@ python3 -B ../v8c/wire.py restore "$db" "$base/batch-demo/restore-dsh"
 - 加 `--video` 用原镜像断网挂载只读原片和成片，按当前发布标准重新检查时长、实际解码帧数、画面和可解码性，另报分辨率和有理数帧率。
 - `python3 -B transcript.py probe01 opencode v8d_9b18ac5c02991f5575fd | wc -l` 可在 H4 直接读取指定会话。Codex 原样输出 JSONL，dsh 解压全部事件，OpenCode 以会话行开头，逐条输出原消息和所属的全部 part。原始数据库或回放文件保留不变。
 
+## 完整归档与恢复
+
+任务全部结束后可用 `bundle.py` 为每种客户端生成独立的 `.tar.zst` 和同名 JSON 报告。只在 H4 操作，不调用模型。原批次保持原样。归档包含客户端目录及对应的顶层启动日志，保留目标、工作区、原生会话、场景依赖、视频、控制流和抓包。原片仍按清单从数据集挂载，镜像内的技能及工具留在对应镜像，归档保留符号链接目标。
+
+```bash
+python3 -Bu bundle.py create scene01 archive-scene01 --scaffold codex
+python3 -Bu bundle.py restore archive-scene01 restored-scene01 --scaffold codex
+python3 -B verify.py restored-scene01 --video
+```
+
+创建时将原始格式的抓包副本压入 v8c 数据库，然后对完整副本做 tar 和 zstd 压缩。已有压缩数据库的批次保持原格式。写完后在独立空目录恢复，再对每个常规文件逐字节比较，并核对权限、路径集合、符号链接目标和硬链接关系；通过后才发布归档。还会从恢复目录重新读取原生会话和模型交换索引。恢复时应使用本程序生成的可信归档，目标客户端目录必须为空或不存在。
+
+报告中的 `wire_ratio` 是报文 bin 字节数除以报文数据库字节数。`full_ratio` 是整个客户端产物和顶层日志的原始逻辑字节数除以最终归档大小。硬链接的同一份内容只计一次。
+
 ## 已验证的故障与差异
 
 2026-12-17 在 H4 以源码 `6411fdd`、`9438791` 及本目录后续修复执行。镜像与日志见 `harnesses/build/`，每条运行实际镜像 ID 见 `trace/<id>/log/run.json`。
