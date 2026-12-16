@@ -202,6 +202,7 @@ def main():
     parser.add_argument("action", choices=["audit", "fit"])
     parser.add_argument("splits", nargs="*", default=["train", "held"])
     parser.add_argument("--batch", type=int, default=5)
+    parser.add_argument("--probe-visual", action="store_true", help="fit: include the heaviest vision pack")
     parser.add_argument("--reuse-tag", help="reuse identical passing lines after splitting; requires immutable images")
     parser.add_argument("--limit", type=int, help="small diagnostic only, cannot authorize training")
     args = parser.parse_args()
@@ -213,7 +214,7 @@ def main():
         if args.limit or args.reuse_tag or args.splits != ["train", "held"] or args.batch < 1:
             parser.error("fit requires full train and held audits and a positive global batch")
         from fit import prepare
-        prepare(template, DATA, load, fingerprint, LIMIT, args.batch)
+        prepare(template, DATA, load, fingerprint, LIMIT, args.batch, args.probe_visual)
         return
     ok = [audit(split, args.limit, args.reuse_tag) for split in args.splits]
     raise SystemExit(0 if all(ok) else 1)

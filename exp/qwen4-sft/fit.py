@@ -83,7 +83,7 @@ def check_loader(template, folder, split, rows, ds, batch, limit):
                    max_row=max(lengths), max_pack=max(sizes), max_visual_tokens=max(visual),
                    utilization=sum(sizes)/(len(groups)*limit), histogram=Counter(map(len, groups)))
     print(folder.name, split, json.dumps(summary), flush=True)
-    return summary, original
+    return summary, groups
 
 
 def select_probe(original, rows, limit):
@@ -117,7 +117,7 @@ def cache_and_check(template, folder, rows, datasets, batch, limit):
     return result, groups
 
 
-def prepare(template, data, load, fingerprint, limit, batch):
+def prepare(template, data, load, fingerprint, limit, batch, probe_visual=False):
     plan = Path("fit.json")
     plan.unlink(missing_ok=True)
     install_packing()
@@ -133,10 +133,18 @@ def prepare(template, data, load, fingerprint, limit, batch):
         "train": select_probe(groups["train"], rows["train"], limit),
         "held": [max(range(len(rows["held"])), key=lambda i: rows["held"][i]["image_tokens"])]
     }
+    if probe_visual:
+        # The longest sequence need not be the one with the largest visual tensor.
+        heaviest = max(groups["train"], key=lambda g: sum(rows["train"][i]["image_tokens"] for i in g))
+        selection["train"] = list(dict.fromkeys(selection["train"] + heaviest))
     probe_rows = {s: [rows[s][i] for i in ix] for s, ix in selection.items()}
     probe_ds = {s: datasets[s].select(ix) for s, ix in selection.items()}
     probe, _ = cache_and_check(template, Path("probe"), probe_rows, probe_ds, 1, limit)
-    assert probe["train"]["steps"] == 2
+    if probe_visual:
+        print("visual probe tokens", probe["train"]["max_visual_tokens"],
+              "full peak", full["train"]["max_visual_tokens"], flush=True)
+    else:
+        assert probe["train"]["steps"] == 2
     assert all(fingerprint(data / f"{s}.jsonl") == sources[s] for s in sources)
     plan.write_text(json.dumps(dict(sources=sources, full=full, probe=probe, selection=selection), indent=2))
     print("fit ready", plan.absolute(), flush=True)

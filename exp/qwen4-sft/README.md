@@ -20,6 +20,7 @@ bash launch.sh full --dry-run
 - `status=overlength` 表示超过 262144。需要上游按消息边界拆分，确保每个原目标恰好监督一次。存在超长或错误时退出码为 1。更换标签后可用 `Q4_TAG=v8b-final bash prep.sh audit train held --reuse-tag v8b` 复用逐字节相同且已通过的行。仅在模型、模板和图片都未变时复用。后续命令应使用新标签。
 - 小样检查可选 `Q4_TAG=sample bash prep.sh audit train held --limit 8`。正式 `fit` 要求两组全量通过。它把 Swift 处理后的行和真实长度写入 Arrow 缓存，训练加载时按需编码。每 1000 行按 Swift 原生算法拼包。为补齐全局批次，最多另拆 4 个多会话包，只在会话间切分。核对每行恰好出现一次、真实加载器索引、代表性拼包的标签和位置归零，结果在 `fit.json` 及 `{full,probe}/{train,held}.bins`。
 - [q4_runtime.py](q4_runtime.py) 为纯文本行补齐 Qwen4 位置编码要求的模态标记，并让训练和准备阶段使用相同的拼包调整。保留最近两个导出时按步数排序，历史最优指标可能对应已经轮换掉的导出。
+- 图像较多时，可以用 `bash prep.sh fit --probe-visual` 把正式训练中视觉 token 最多的一包加入压测。样本会去重并按原生算法重新装包，实际步数及视觉峰值分别见 `fit.json` 的 `probe.train.steps`、`probe.train.max_visual_tokens`，可与 `full.train.max_visual_tokens` 对照。
 
 ## 启动与观察
 
@@ -37,5 +38,7 @@ docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' "$cid"
 容器命令、ID、日志和退出码按启动时间写入 `runs/$Q4_TAG/$stage/`。容器返回 ID 表示已提交。训练启动后应看到两组 `packing checked` 和真实训练步数。
 
 ## 已做验证
+
+2026-12-17 的真实数据 CPU 诊断覆盖了长度 262124 的单条、含 111993 个视觉 token 的单条及 262106 的双会话包。三包经过缓存加载和逐 token 标签、位置边界检查，见 H5 `runs/diag-visual-plan/diag.log`。另有 3 行共 5 张极窄图片触发长宽比限制。独立副本保留原图像素，将短边居中补白到 32 像素，均通过检查，见 `runs/diag-ratio/diag.log`。正式输入和图片由数据准备流程单独处理。
 
 2026-12-17 在 H5 仅用 CPU 合成样本验证了图文与纯文本混合、空思考、屏蔽回复、工具调用、增量复查和 268320 token 超长报告。合成训练与留出集分别为 17、9 行，拼包由 4、1 调整为各 5 包。两步测试集的单条为 201320 token，三条拼包为 221560 token。已用镜像内参数解析器核对全部启动参数和保留顺序。初始纯文本位置编码报错及修复复测在 H5 的 `.private/load/fit.log`、`.private/load/fit2.log`，参数和增量测试在同目录 `parser.log`、`reuse2.log`。这些检查不覆盖正式数据、GPU 前后向或导出。
