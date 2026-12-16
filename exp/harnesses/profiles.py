@@ -13,10 +13,11 @@ GOAL_MODE = {"codex": "thread/goal/set", "opencode": "external-validation-and-se
              "dsh": "sdk session/query /goal"}
 
 
-def configure(cli, workspace: Path, limits):
+def configure(cli, workspace: Path, limits, *, resume=False):
     skills = workspace / SKILL_HOME[cli] / "skills"
     skills.parent.mkdir(parents=True, exist_ok=True)
-    skills.symlink_to("/opt/skills")
+    if not resume:
+        skills.symlink_to("/opt/skills")
     if cli == "codex":
         cfg = {
             "model": MODEL,
@@ -34,8 +35,9 @@ def configure(cli, workspace: Path, limits):
             "projects": {PROJECT: {"trust_level": "trusted"}},
         }
         target = workspace / ".codex" / "config.toml"
-        target.parent.mkdir()
-        target.write_text(render_toml(cfg))
+        if not resume:
+            target.parent.mkdir()
+            target.write_text(render_toml(cfg))
         return {"OPENAI_API_KEY": "EMPTY", "CODEX_HOME": HOME + "/.codex"}
 
     if cli == "opencode":
@@ -55,12 +57,15 @@ def configure(cli, workspace: Path, limits):
                 }}
             }},
         }
-        (skills.parent / "opencode.json").write_text(json.dumps(cfg, indent=2) + "\n")
+        if not resume:
+            (skills.parent / "opencode.json").write_text(json.dumps(cfg, indent=2) + "\n")
         return {"OPENCODE_DISABLE_MODELS_FETCH": "1", "OPENCODE_DISABLE_AUTOUPDATE": "1"}
 
     cfg = [
         {"id": "llm-deepseek", "config": {
             "baseURL": BASE,
+            # Keep room for the 128 MiB native Files allowance after base64 encoding.
+            "maxInlineRequestImageBytes": 4 * (128 * 1024 * 1024 // 3 + 512),
             "defaultContextWindow": limits.context, "maxTokens": limits.output,
             "models": [{"id": MODEL, "inputModalities": ["text", "image"],
                         "contextWindow": limits.context, "maxTokens": limits.output}]
@@ -72,6 +77,7 @@ def configure(cli, workspace: Path, limits):
         {"id": "session-log-deepseek", "config": {"enabled": False}},
     ]
     # JSON is also a YAML document, and needs no YAML package on the host.
-    (skills.parent / "whitebox.patch.yml").write_text(json.dumps(cfg, indent=2) + "\n")
+    if not resume:
+        (skills.parent / "whitebox.patch.yml").write_text(json.dumps(cfg, indent=2) + "\n")
     return {"DEEPSEEK_API_KEY": "EMPTY", "DSH_HOME": HOME + "/.dsh", "DEEPSEEK_BASE_URL": BASE,
             "DSH_PERMISSION_MODE": "danger-full-access"}

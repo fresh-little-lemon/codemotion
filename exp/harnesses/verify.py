@@ -57,6 +57,55 @@ def native_session(cli, home, sid):
     return dict(path=str(path.relative_to(home)), records=sum(counts.values()) + 1)
 
 
+def inspect_events(cli, stream, sid):
+    methods = set()
+    total = 0
+    window = None
+    dsh_tools = {}
+    for event in rows(stream):
+        total += 1
+        params = event.get("params") or {}
+        if cli == "codex":
+            if event.get("method") == "thread/tokenUsage/updated":
+                window = params["tokenUsage"].get("modelContextWindow", window)
+            item = params.get("item") or {}
+            command = item.get("command", "")
+            if (event.get("method") == "item/completed" and item.get("type") == "commandExecution"
+                    and item.get("exitCode") == 0 and "SKILL.md" in command and "media2threejs" in command):
+                methods.add("shell")
+        elif cli == "opencode":
+            if event.get("sessionID") != sid:
+                continue
+            part = event.get("part") or {}
+            state = part.get("state") or {}
+            args = state.get("input") or {}
+            if state.get("status") == "completed":
+                if part.get("tool") == "skill" and args.get("name") == "media2threejs":
+                    methods.add("skill")
+                if part.get("tool") == "read" and "media2threejs/SKILL.md" in args.get("filePath", ""):
+                    methods.add("read")
+        elif params.get("sessionId") == sid:
+            inner = params.get("event") or {}
+            data = inner.get("data") or {}
+            if inner.get("type") == "tool/call" and "media2threejs" in str(data.get("arguments")):
+                if data["name"] == "skill" or "SKILL.md" in str(data["arguments"]):
+                    dsh_tools[data["callId"]] = data["name"]
+            if inner.get("type") == "tool/result":
+                msg = data["message"]
+                if not msg.get("isError") and msg["toolCallId"] in dsh_tools:
+                    methods.add(dsh_tools[msg["toolCallId"]])
+    require(total, "empty CLI events")
+    return dict(events=total, observed_skill_loads=sorted(methods), effective_context=window)
+
+
+def request_files(trace: Path, key: str):
+    base = trace / "native"
+    header = json.loads((base / (key + ".json")).read_text())
+    for field in ("request_body_file", "request_transfer_body_file"):
+        require((base / header[field]).is_file(), f"{key}: native bytes missing")
+    return base / header["request_body_file"]
+
+
 def check(trace):
     logs = trace / "log"
     meta = json.loads((logs / "run.json").read_text())
@@ -67,8 +116,7 @@ def check(trace):
     sid = sessions.pop()
     home = trace.parents[1] / "workspace" / trace.name
     native = native_session(cli, home, sid)
-    events = sum(1 for _ in rows(logs / (cli + ".stream.jsonl")))
-    require(events, "empty CLI events")
+    observed = inspect_events(cli, logs / (cli + ".stream.jsonl"), sid)
     wire = trace / (trace.name + ".jsonl")
     journal = list(rows(Path(str(wire) + ".journal.jsonl")))
     calls = [r["id"] for r in journal if r["event"] == "exchange_start"]
@@ -76,7 +124,8 @@ def check(trace):
     require(calls and Counter(calls) == Counter(r["id"] for r in records), "unclosed journal exchanges")
     require(len(set(calls)) == len(calls), "duplicate exchange identity")
     statuses, routes = Counter(), Counter()
-    incomplete = 0
+    incomplete = terminal_before_disconnect = 0
+    native_ids = set()
     skill = False
     for r in records:
         for kind in ("request_body", "request_transfer_body", "response_body"):
@@ -87,12 +136,17 @@ def check(trace):
             require(path.stat().st_size == r[kind + "_bytes"], f"truncated {path.name}")
         statuses[str(r["response_status"])] += 1
         routes[r["request_target"]] += 1
-        incomplete += int(not r["response_complete"])
+        if not r["response_complete"]:
+            incomplete += 1
+            # Retain the transport failure. A terminal SSE event can nevertheless
+            # prove the model completed before a CLI closed the HTTP connection.
+            marker = {"codex": b"event: response.completed", "opencode": b"[DONE]",
+                      "dsh": b"event: message_stop"}[cli]
+            terminal_before_disconnect += int(marker in path.read_bytes())
         if cli == "codex":
             key = {k.lower(): v for k, v in r["request_headers"]}["x-codemotion-request"]
-            header = json.loads((trace / "native" / (key + ".json")).read_text())
-            require(all((trace / "native" / header[k]).is_file()
-                        for k in ("request_body_file", "request_transfer_body_file")), "native bytes missing")
+            request_files(trace, key)
+            native_ids.add(key)
         if not skill:
             path = trace / Path(*Path(r["request_body_file"]).parts[-3:])
             request = json.loads(path.read_bytes())
@@ -103,12 +157,24 @@ def check(trace):
             skill = any(s in str(request) for s in ("- media2threejs: (file:", "<name>media2threejs</name>",
                                                       "- `media2threejs`: Rebuild"))
     require(skill, "skill not advertised")
+    local_files = trace / "native" / "files.jsonl"
+    if local_files.exists():
+        for entry in rows(local_files):
+            key = entry["id"]
+            require(request_files(trace, key).stat().st_size == entry["request_body_bytes"],
+                    "truncated Files request")
+            require((local_files.parent / (key + ".response.bin")).stat().st_size == entry["response_body_bytes"],
+                    "truncated Files response")
+            native_ids.add(key)
+    require({p.stem for p in (trace / "native").glob("*.json")} == native_ids, "orphan native request")
     if mode == "offline":
         require(set(statuses) == {"400"} and status[-1]["event"] in {"failed", "expected_rejection"},
                 "the offline fixture should produce a captured 400")
     return dict(cli=cli, item=trace.name, mode=mode, result=status[-1]["event"],
-                session_id=sid, native=native, events=events, calls=len(calls), routes=routes,
-                statuses=statuses, incomplete_responses=incomplete, skill_advertised=skill)
+                session_id=sid, native=native, **observed, calls=len(calls), routes=routes,
+                statuses=statuses, local_files_requests=len(native_ids) if cli == "dsh" else 0,
+                incomplete_responses=incomplete, terminal_before_disconnect=terminal_before_disconnect,
+                skill_advertised=skill)
 
 
 def main():

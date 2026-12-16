@@ -12,6 +12,7 @@ for cli in codex opencode dsh; do
     python3 -Bu run.py "$cli" --run offline-demo --mode offline
 done
 python3 -B verify.py offline-demo
+python3 -Bu test_opencode.py --run skill-demo
 ```
 
 `probe` 要求真实模型加载技能、从原片提取并查看首帧、写下视频信息。`whitebox` 使用 v8c 原版任务正文，仅调整技能路径及输出路径。默认取 `v8d/h4/items.jsonl` 第 1 行，用 `--items` 和从 1 开始的 `--row` 选择其他完整原片。对照时给三种客户端传同一行和同一批次名。每个批次内同一客户端和原片只允许新建一次。
@@ -21,6 +22,8 @@ python3 -Bu run.py codex --run probe-demo --mode probe --row 1
 python3 -Bu run.py codex --run scene-demo --mode whitebox --row 1
 python3 -B verify.py scene-demo
 ```
+
+如果失败时已绑定原生会话，给原命令加 `--resume` 恢复。脚本检查同一原片、同一窗口、同一会话，使用原镜像 ID，追加轨迹和报文。新镜像不会替换在途任务的依赖。验证未通过时的继续操作使用同一会话。每个进程独占自己的输出目录，不做批量调度。
 
 ## 原生行为和差异
 
@@ -34,7 +37,7 @@ python3 -B verify.py scene-demo
 
 - Codex 用 [model_context_window 和 model_auto_compact_token_limit](https://developers.openai.com/codex/config-reference)。CLI 没有最大输出配置项，转发时补入 `max_output_tokens`。`trace/<id>/native` 保存原始头字段、请求体和分块传输体，用转发头 `X-CodeMotion-Request` 关联。
 - OpenCode 设置 `limit.context`、`limit.input` 和 `limit.output`。按 [1.19.6 源码](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/opencode/src/session/overflow.ts)，可用空间为输入上限减去 `compaction.reserved`。
-- dsh 设置模型和 [compaction-basic](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/compaction/compaction-basic/README.md) 的 `thresholdRatio`、`headroomTokens` 和摘要生成上限。使用镜像内 Node 24.22.3，关闭远端会话日志上传。
+- dsh 设置模型和 [compaction-basic](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/compaction/compaction-basic/README.md) 的 `thresholdRatio`、`headroomTokens` 和摘要生成上限。使用镜像内 Node 24.22.3，关闭远端会话日志上传。H4 没有 Files 服务，专用套接字在本机返回 404，触发 [dsh 原生内嵌图片回退](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/llm/llm-deepseek/README.md)。按默认 Files 的 128 MiB 原始容量预留 base64 空间。上传尝试的请求体和本地响应在 `trace/<id>/native/`，计数独立于模型请求。
 
 ## 保存与检查
 
@@ -46,3 +49,14 @@ python3 -B verify.py scene-demo
 - `trace/<id>/log` 记录运行配置、镜像 ID、绑定会话 ID、CLI 标准输出、标准错误、控制输入与失败栈。OpenCode 目标作为命令行参数传入，原文见任务文件。
 - `trace/<id>/<id>.jsonl`、同名 `.journal.jsonl` 和 `.wire/` 由 v8c 抓包器写入，保留所有应用层报文和未正常结束的部分。未启用滚动删除或外部压缩。保留完整 `trace` 和 `workspace`，不可只复制 CLI 输出。
 - `verify.py <批次名>` 在任务停下后读取会话 ID、原生记录、抓包日志和正文，检查会话对应、请求是否有结束记录、正文长度、技能发现和首批请求输出上限。`result` 单独记录成功或失败，`incomplete_responses` 统计未正常结束的响应。
+- `python3 -B transcript.py probe01 opencode v8d_9b18ac5c02991f5575fd | wc -l` 可在 H4 直接读取指定会话。Codex 原样输出 JSONL，dsh 解压全部事件，OpenCode 以会话行开头，逐条输出原消息和所属的全部 part。原始数据库或回放文件保留不变。
+
+## 已验证的故障与差异
+
+2026-12-17 在 H4 以源码 `6411fdd`、`9438791` 及本目录后续修复执行。镜像与日志见 `harnesses/build/`，每条运行实际镜像 ID 见 `trace/<id>/log/run.json`。
+
+- `env01` 三种镜像均用 UID 1001 断网启动，读到同一 1280×720、30000/1001 fps、239 帧的只读原片，WebGL2 的 SwiftShader 可用。非模型请求收到 403。
+- `offline02` 对三种客户端分别注入终止型 HTTP 400，再按原会话 ID 续跑。错误和续跑前后的报文均可读。
+- `probe01` 三种客户端各完成 8 次真实模型调用，均识别紫色手套和装有黄色液体的试管。Codex 和 dsh 各有 6 次在 SSE 终止事件之后关闭连接，原始记录保留为传输未完成。首轮 dsh 的 Files 尝试被拒，未单独记录 multipart 文件。后续在中继读取最后的 HTTP 分块，并单独存储 Files 回退报文。
+- Codex 配置和服务端为 262,144，客户端事件中的有效窗口为 249,036，即原生预留 5% 后的值。设置的自动压缩阈值 230,144 低于该值。探测没有触发长上下文压缩。
+- OpenCode 原镜像 `08b8dc77` 缺少 ripgrep，原生 skill 工具报错后用 read 加载了正文。更新镜像 `5f8f00a3` 加入 ripgrep 15.0.0。`skill01` 使用本地 SSE 测试服务驱动实际 skill 调用和同会话恢复，原生工具已通过。

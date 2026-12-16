@@ -26,10 +26,12 @@ def capture(cli: str, trace_file: Path, upstream: str, output_tokens: int):
 
     class OnlyModel(proxy.ProxyHandler):
         def _handle(self):
-            if self.command != "POST" or self.path.partition("?")[0] not in PATHS[cli]:
+            route = self.path.partition("?")[0]
+            files = cli == "dsh" and route == "/v1/files"
+            if self.command != "POST" or (not files and route not in PATHS[cli]):
                 self.send_error(403, "Only this model route is available")
                 return
-            if cli != "codex":
+            if cli != "codex" and not files:
                 super()._handle()
                 return
             # Codex config has no max_output_tokens. Keep the exact client body and
@@ -50,6 +52,22 @@ def capture(cli: str, trace_file: Path, upstream: str, output_tokens: int):
                 body.close()
                 if raw:
                     raw.close()
+            if files:
+                # The deployment has Messages but no Files service. Trigger
+                # dsh's own inline fallback and retain these multipart uploads too.
+                response = b'{"type":"error","error":{"type":"not_found_error","message":"Files API unavailable"}}'
+                base.with_suffix(".response.bin").write_bytes(response)
+                self.send_response(404)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(response)))
+                proxy._append_jsonl(str(trace_file.parent / "native" / "files.jsonl"), {
+                    "id": key, "request_body_bytes": body.bytes, "response_status": 404,
+                    "response_headers": [s.decode("latin1") for s in self._headers_buffer],
+                    "response_body_bytes": len(response), "local": True,
+                })
+                self.end_headers()
+                self.wfile.write(response)
+                return
             payload = json.loads(body.path.read_bytes())
             payload["max_output_tokens"] = min(payload.get("max_output_tokens") or output_tokens, output_tokens)
             forwarded = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()

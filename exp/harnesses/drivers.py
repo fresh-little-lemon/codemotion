@@ -116,12 +116,14 @@ def dsh(job, objective):
     with Session(job, ["dsh", "sdk", "--patch", HOME + "/.dsh/whitebox.patch.yml"]) as rpc:
         rpc.call("initialize", cwd=PROJECT, provider="deepseek-official", model=MODEL,
                  maxTokens=job.limits.output)
-        if job.session:
+        resumed = bool(job.session)
+        if resumed:
             rpc.call("session/resume", sessionId=job.session, permissionMode="danger-full-access")
         else:
             job.bind("session-" + str(uuid.uuid4()))
+        prompt = "/goal resume" if resumed and job.resume and objective == job.objective else "/goal " + objective
         result = rpc.call("session/query", sessionId=job.session,
-                          contentBlocks=[{"type": "text", "text": "/goal " + objective}])
+                          contentBlocks=[{"type": "text", "text": prompt}])
         if result["kind"] != "command":
             raise ProtocolError("SDK did not recognize /goal as a native command")
         finished = rpc.wait("session.query.completed", lambda p: p["sessionId"] == job.session)

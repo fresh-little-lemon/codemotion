@@ -8,6 +8,14 @@ import threading
 
 
 class Relay(socketserver.BaseRequestHandler):
+    @staticmethod
+    def finish_response(gateway):
+        # Codex closes as soon as it gets response.completed. Let capture read
+        # the final HTTP chunk before it sees a disconnect. An idle socket may
+        # instead be a keep-alive connection whose peer has no data left.
+        while select.select([gateway], [], [], 2)[0] and gateway.recv(65536):
+            pass
+
     def handle(self):
         with socket.socket(socket.AF_UNIX) as gateway:
             gateway.connect("/run/whitebox.sock")
@@ -17,9 +25,13 @@ class Relay(socketserver.BaseRequestHandler):
                     for src in select.select(list(peers), [], [])[0]:
                         block = src.recv(65536)
                         if not block:
+                            if src is self.request:
+                                self.finish_response(gateway)
                             return
                         peers[src].sendall(block)
             except (BrokenPipeError, ConnectionResetError):
+                if src is gateway:
+                    self.finish_response(gateway)
                 return
 
 

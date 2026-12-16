@@ -78,6 +78,7 @@ class Job:
                                                 "--format", "{{.Id}}"], text=True).strip()
         self.name = "cm-" + self.cli + "-" + args.run + "-" + self.id
         self.run_id = args.run
+        self.resume = getattr(args, "resume", False)
 
     def note(self, event, **fields):
         record = dict(time=time.time(), event=event, cli=self.cli, item=self.id,
@@ -94,16 +95,23 @@ class Job:
         self.note("session", path=path)
 
     def prepare(self):
-        self.ws.mkdir(parents=True)
-        (self.ws / "project" / "input").mkdir(parents=True)
-        self.logs.mkdir(parents=True)
-        self.goal_file.parent.mkdir(parents=True, exist_ok=True)
         self.results = self.ws / "project" / "results"
-        self.results.mkdir()
+        if not self.resume:
+            self.ws.mkdir(parents=True)
+            (self.ws / "project" / "input").mkdir(parents=True)
+            self.logs.mkdir(parents=True)
+            self.goal_file.parent.mkdir(parents=True, exist_ok=True)
+            self.results.mkdir()
         self.env = dict(HOME=HOME, TINI_KILL_PROCESS_GROUP="1", WHITEBOX_REFERENCE_CLIP=self.clip,
                         WHITEBOX_RESULTS_DIR=PROJECT + "/results", WHITEBOX_SCENE_DIR=PROJECT + "/scene",
                         WHITEBOX_DURATION_TOLERANCE_S="1", WHITEBOX_CPUS="6", FFMPEG_THREADS="6",
-                        **configure(self.cli, self.ws, self.limits))
+                        **configure(self.cli, self.ws, self.limits, resume=self.resume))
+        for key in ("http_proxy", "https_proxy", "all_proxy", "no_proxy"):
+            self.env[key] = self.env[key.upper()] = "127.0.0.1,localhost" if key == "no_proxy" else ""
+        if self.resume:
+            self.objective = self.goal_file.read_text()
+            self.note("resume", mode=self.mode, image=self.image_id)
+            return
         skill = HOME + "/" + SKILL_HOME[self.cli] + "/skills/media2threejs/SKILL.md"
         template = (V8C / "goal.txt").read_text().replace("/home/node/.claude/skills/media2threejs/SKILL.md", skill)
         self.objective = template.format(**self.item, results=self.env["WHITEBOX_RESULTS_DIR"], clip=self.clip)
@@ -120,6 +128,21 @@ class Job:
                     run=self.run_id, started=time.time())
         (self.logs / "run.json").write_text(json.dumps(meta, indent=2) + "\n")
         self.note("start", mode=self.mode, image=self.image_id, chars=len(self.objective))
+
+    def restore(self):
+        from verify import native_session
+        meta = json.loads((self.logs / "run.json").read_text())
+        if (meta["mode"], meta["item"], meta["limits"]) != (self.mode, self.item, vars(self.limits)):
+            raise ValueError("use the original mode, item and limits for --resume")
+        # The tag may have been upgraded while this session was running.
+        self.image_id = meta["image_id"]
+        subprocess.run(["docker", "image", "inspect", "--format", "{{.Id}}", self.image_id],
+                       check=True, stdout=subprocess.DEVNULL)
+        last = json.loads((self.logs / "status.jsonl").read_text().splitlines()[-1])
+        if not last["session"] or last["event"] not in {"failed", "expected_rejection"}:
+            raise ValueError("--resume requires a stopped unsuccessful session")
+        self.session = last["session"]
+        native_session(self.cli, self.ws, self.session)
 
     def command(self, *args):
         mount = ["-v", f"{self.ws}:{HOME}", "-v", f"{self.video}:{self.clip}:ro",
@@ -177,17 +200,21 @@ def main():
     parser.add_argument("--items", type=Path, default=DATA / "v8d/h4/items.jsonl")
     parser.add_argument("--row", type=int, default=1, help="one-based row in the H4 manifest")
     parser.add_argument("--context", type=int, default=262144)
+    parser.add_argument("--resume", action="store_true", help="adopt the exact failed native session")
     args = parser.parse_args()
     with args.items.open() as fp:
         item = json.loads(next(line for i, line in enumerate(fp, 1) if i == args.row))
     job = Job(args, item)
-    if job.ws.exists() or job.logs.exists():
+    if args.resume:
+        job.restore()
+    elif job.ws.exists() or job.logs.exists():
         parser.error("run already exists, choose a new --run to preserve its evidence")
     try:
         job.run()
     except BaseException as exc:
         if job.logs.is_dir():
-            (job.logs / "failure.log").write_text(traceback.format_exc())
+            with (job.logs / "failure.log").open("a") as log:
+                log.write(traceback.format_exc())
             if args.mode == "offline" and isinstance(exc, ProtocolError) and job.trace_file.is_file():
                 from verify import check
                 job.note("expected_rejection", error=str(exc)[:1000])

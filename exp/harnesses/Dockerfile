@@ -12,6 +12,10 @@ USER node
 
 FROM base AS opencode
 RUN --mount=type=cache,target=/root/.npm npm install -g opencode-ai@1.19.6 && opencode --version
+# OpenCode invokes rg while enumerating a skill's files. Its normal runtime
+# download is unavailable in --network none jobs.
+RUN --mount=type=cache,target=/root/.npm npm install -g @vscode/ripgrep-linux-x64@1.18.0 \
+ && ln -s "$(npm root -g)/@vscode/ripgrep-linux-x64/bin/rg" /usr/local/bin/rg && rg --version
 USER node
 
 FROM base AS dsh
