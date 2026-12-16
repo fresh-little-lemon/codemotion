@@ -163,3 +163,25 @@ python3 -B verify.py restored-scene01 --video
 - OpenCode 于北京时间 2026-12-17 01:18:21 交付，原镜像 `08b8dc77` 用 read 读取技能。两次预检通过，最终报告 7 个可见实体。帧数、帧率、分辨率和时长都与原片一致。74 次调用全部 HTTP 200，传输均正常结束。SQLite 保留 74 条消息、308 个 part，另有 307 条 CLI 事件。
 - dsh 于北京时间 2026-12-17 01:58:33 交付，原生 `/goal` 状态为 `completed`，预检报告共 8 个实体、7 个可见。第 125 次请求生成上下文摘要，后续输入降至 60,161 token。严格复检的帧数、帧率、分辨率和时长均匹配。146 次模型请求全部 HTTP 200，另有 421 次本地 Files 回退。原生会话 1,037 条记录，CLI 事件 1,042 条，模型响应均正常结束。
 - 以 dsh 本条已完成会话的抓包副本验证 `8c3a58a` 及后续压缩修正，工作区和原始报文保留在 `scene01`。模型与 Files 正文合计 854,774,351 字节，数据库 33,222,656 字节，未发现缺口。统计不含工作区、视频和日志。明细见 `packedscene01/dsh/deepseek-v4.1-flash/report.json`。
+
+## Codex 网关中断和心跳
+
+在 H4 通过旧镜像 `33e4018d` 及本地 HTTP 服务核对 Responses 客户端行为。`test_gateway.py` 对齐网关 `with_heartbeats` 的 15 秒注释心跳及 `server_error` 的序号、消息和结束方式。故障响应在 error 处结束，不追加成功事件。每条使用不同 UUID，在该条的所有请求中保持同一线程。下列结果都是离线测试，未触发在线切换。
+
+| H4 目录后缀 | 首次流 | 重试 | 结果 |
+|---|---|---:|---|
+| `text-120` | 正文增量后出错 | 1 | 重发 JSON 相同，临时正文只保留在 SSE 和 CLI 增量事件，未进正式 rollout |
+| `argument-120` | 工具参数未闭合时出错 | 1 | 重发 JSON 相同，参数残片只保留在线包，未执行该残片 |
+| `committed-120` | 工具完整提交后出错 | 1 | 续请求增加同一 call ID 的工具调用和结果，实际文件只写一次 |
+| `wait-120` | 仅 8 次心跳后继续 | 0 | 首请求约 120 秒，完成 |
+| `wait-300` | 仅 20 次心跳后继续 | 0 | 首请求约 300 秒，完成 |
+
+前三条在第二个请求等待 120 秒，均无传输截断。前两条重发的原始字节中仅 `client_metadata` 键顺序改变。五例最终目标均为 `complete`，各执行一次可见的文件写入。第三条模拟服务在收到已提交工具结果后不再发相同动作，不能由此保证任意模型都不会重复调用。HTTP 200 只表示传输状态，还需检查 SSE 中的失败与成功事件。
+
+在 `harnesses/gateway01-<后缀>/codex/deepseek-v4.1-flash/trace/<id>/log/gateway-result.json` 读取 UUID、各请求心跳、重试字段、增量去向和实际命令次数。以下命令只回读已有结果。
+
+```bash
+for spec in text-120 argument-120 committed-120 wait-120 wait-300; do
+    python3 -B test_gateway.py --check-only --run "gateway01-$spec" --case "${spec%-*}" --hold "${spec#*-}"
+done
+```
