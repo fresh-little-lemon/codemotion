@@ -20,7 +20,13 @@
 ```bash
 cd /data/data1/lwm_workspace/gsy/codemotion/exp/v8d
 batch=../../data/deepseek-v41-flash-1214/v8e
-jq -c 'select(.same_fps and .incomplete_responses == 0)' "$batch/training-index/aligned-complete.jsonl"
+python3 - "$batch/training-index/aligned-complete.jsonl" <<'PY'
+import json,sys
+for line in open(sys.argv[1]):
+    item=json.loads(line)
+    if item["same_fps"] and not item["incomplete_responses"]:
+        print(item["id"],item["whitebox"])
+PY
 ```
 
 新批次停派并完成状态导出后，可执行 `python3 -B inventory.py --stopped "$batch"`，再执行 `pair_views.py` 与 `trace_view.py`。有运行中任务时会拒绝生成，已有索引保持不变。筛选出的 v8e 项与 v8b 的 SFT 数据相互独立。
