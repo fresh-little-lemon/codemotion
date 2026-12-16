@@ -15,10 +15,13 @@ from relay_boundary import process
 from verify import check, rows
 
 
-def images():
+def images(clock_test=None):
     items = []
     for index in range(76):
-        events = list(responses(index+50, 5000, tool="view_image", payload={"path": "/home/node/project/frame.png"}))
+        if index == 0 and clock_test:
+            events = list(responses(index+50, 5000, payload={"cmd": clock_test}))
+        else:
+            events = list(responses(index+50, 5000, tool="view_image", payload={"path": "/home/node/project/frame.png"}))
         if index == 0:
             yield events[0]
         for item in events[1:-1]:
@@ -40,15 +43,18 @@ class Fake(http.server.BaseHTTPRequestHandler):
         if n == 1:
             job = server.job
             cid = subprocess.check_output(["docker", "inspect", job.name, "--format", "{{.Id}}"], text=True).strip()
-            fd, pid, _ = process(cid, job.name, job.image_id)
-            server.control = subprocess.Popen([sys.executable, "-Bu", str(HERE / "relay_boundary.py"),
-                "--run", job.run_id, "--item", job.id, "--control", "handoff", "--cid", cid,
-                "--relay-pid", str(pid), "--after", "1", "--maximum", str(server.hold+10),
-                "--simulate-exit", str(server.hold)])
+            if hasattr(server, "pause_controller"):
+                server.control = server.pause_controller(job, cid, server.hold)
+            else:
+                fd, pid, _ = process(cid, job.name, job.image_id)
+                server.control = subprocess.Popen([sys.executable, "-Bu", str(HERE / "relay_boundary.py"),
+                    "--run", job.run_id, "--item", job.id, "--control", "handoff", "--cid", cid,
+                    "--relay-pid", str(pid), "--after", "1", "--maximum", str(server.hold+10),
+                    "--simulate-exit", str(server.hold)])
             cmd = 'ffmpeg -v error -i "$WHITEBOX_REFERENCE_CLIP" -frames:v 1 frame.png && sleep 1 && pwd'
             reply = responses(n, 512, payload={"cmd": cmd})
         elif n == 2:
-            reply = images()
+            reply = images(getattr(server, "clock_test", None))
         elif n == 3:
             reply = responses(n, 65536, tool="update_goal", payload={"status": "complete"}, namespace="goals")
         elif n == 4:

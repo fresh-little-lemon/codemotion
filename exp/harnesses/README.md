@@ -68,6 +68,10 @@ python3 -B ../v8c/wire.py restore "$db" "$base/batch-demo/restore-dsh"
 - OpenCode 设置 `limit.context`、`limit.input` 和 `limit.output`。按 [1.19.6 源码](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/opencode/src/session/overflow.ts)，可用空间为输入上限减去 `compaction.reserved`。
 - dsh 设置模型和 [compaction-basic](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/compaction/compaction-basic/README.md) 的 `thresholdRatio`、`headroomTokens` 和摘要生成上限。使用镜像内 Node 24.22.3，关闭远端会话日志上传。H4 没有 Files 服务，专用套接字在本机返回 404，触发 [dsh 原生内嵌图片回退](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/llm/llm-deepseek/README.md)。按默认 Files 的 128 MiB 原始容量预留 base64 空间。上传尝试的请求体和本地响应在 `trace/<id>/native/`，计数独立于模型请求。
 
+核对正式镜像中 `@deepseek-ai/dsh-llm-deepseek/src/adapter.ts` 第 112 行，0.3.0-rc.3 的 deepseek-official 每次先尝试 Files，遇到 `FileResolutionFailure` 才改用内嵌图片。该包的 `src/config.ts` 要求上传并发至少 1，超时为正数，重试设为 0 仍会首次上传。没有可保持该协议和原生行为的直接内嵌开关。
+
+H4 的 `dsh-files-observations.json` 统计了 `scene01` 的 421 个本地上传，multipart 请求体 68,669,064 字节，本地回复 35,785 字节，均未转发给引擎。抽取首张图片和第 5 次 Messages 调用中的 base64 解码结果比对，200,818 字节逐字节相同。没有通过人为缩短超时模拟关闭上传。
+
 ## 保存与检查
 
 任务容器使用非 root 身份、`--network none`、6 CPU 和 2 GiB 共享内存。容器没有 Docker 端口或套接字，只挂载本条任务的专用模型套接字，代理只允许对应的模型路径。CLI 用 `EMPTY` 作占位。容器内输入、技能、任务正文只读，输出写在 `/home/node/project/results`。原片及工作区均留在 H4。
@@ -110,7 +114,7 @@ python3 -Bu bundle.py restore archive-scene01 restored-scene01 --scaffold codex
 python3 -B verify.py restored-scene01 --video
 ```
 
-创建时将原始格式的抓包副本压入 v8c 数据库，然后对完整副本做 tar 和 zstd 压缩。已有压缩数据库的批次保持原格式。写完后在独立空目录恢复，再对每个常规文件逐字节比较，并核对权限、路径集合、符号链接目标和硬链接关系；通过后才发布归档。还会从恢复目录重新读取原生会话和模型交换索引。恢复时应使用本程序生成的可信归档，目标客户端目录必须为空或不存在。
+创建时将原始格式的抓包副本压入 v8c 数据库，然后对完整副本做 tar 和 zstd 压缩。已有压缩数据库的批次保持原格式。写完后在独立空目录恢复，再对每个常规文件逐字节比较，并核对权限、路径集合、符号链接目标和硬链接关系。通过后才发布归档。还会从恢复目录重新读取原生会话和模型交换索引。恢复时应使用本程序生成的可信归档，目标客户端目录和同名顶层日志不能已存在。
 
 报告中的 `wire_ratio` 是报文 bin 字节数除以报文数据库字节数。`full_ratio` 是整个客户端产物和顶层日志的原始逻辑字节数除以最终归档大小。硬链接的同一份内容只计一次。
 
@@ -147,6 +151,10 @@ python3 -B verify.py restored-scene01 --video
 - `relay02` 暂停 300 秒，留下 6 个只到 80,032 字节的上传，Codex 报告两次重试。
 
 两次测试都没有使用模型服务。失败栈、原始残片和恢复时刻分别保留在实验的 `.log`、`trace/<id>/native/` 和 `handoff/events.jsonl`。没有对 `scene01` 发送暂停信号。
+
+`test_pause.py` 还用同一旧镜像对照了整体容器暂停。它只处理自己的断网测试容器，核实两个已结束的 SSE 请求、下一请求尚未上传、1 秒工具已经启动后才暂停。H4 上 `pause02-120` 由独立进程在控制器退出后恢复，`pause02-300` 由原控制器恢复。两次都保留会话 ID，原生目标均完成，75 次图片查看成功，后续 40,782,879 字节上传完整，4 次请求均返回 200，重试和断流各为 0。
+
+然而活跃子工具的 3 秒截止时间仍然推进。未暂停时它在约 1.016 秒完成，暂停后分别耗时 120.655、300.685 秒，都触发超时。故整体暂停也未用于实际任务。详细结果分别见 `pause02-120.log`、`pause02-300.log` 及两个实例的 `trace/<id>/log/pause.jsonl`。
 
 ## 同一原片的完整白模
 
