@@ -8,6 +8,11 @@ RUN test -x /usr/local/bin/whitebox-render && test -f /opt/lwm-kit/tools/prechec
 
 FROM base AS codex
 RUN --mount=type=cache,target=/root/.npm npm install -g @openai/codex@0.178.0 && codex --version
+# Debian login shells reset PATH. Use the same native argv[0] helper in both shells.
+RUN ln -s "$(npm root -g)/@openai/codex/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex" /usr/local/bin/apply_patch \
+ && test -x /usr/local/bin/apply_patch
+COPY codex_catalog.py /opt/whitebox/codex_catalog.py
+RUN --network=none python3 -B /opt/whitebox/codex_catalog.py > /opt/whitebox/codex-262144.json
 USER node
 
 FROM base AS opencode

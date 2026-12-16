@@ -34,6 +34,8 @@ def configure(cli, workspace: Path, limits, *, resume=False):
             }},
             "projects": {PROJECT: {"trust_level": "trusted"}},
         }
+        if (limits.context, limits.compact, limits.output) == (262144, 230144, 32000):
+            cfg["model_catalog_json"] = "/opt/whitebox/codex-262144.json"
         target = workspace / ".codex" / "config.toml"
         if not resume:
             target.parent.mkdir()

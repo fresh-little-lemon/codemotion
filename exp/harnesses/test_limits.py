@@ -13,7 +13,7 @@ from profiles import MODEL
 MARKER = "CM_FIXTURE_SUMMARY_v1"
 
 
-def responses(seq, tokens, summarize=False):
+def responses(seq, tokens, summarize=False, *, tool="exec_command", payload=None, namespace=None):
     reply = dict(id=f"resp_{seq}", object="response", model=MODEL, status="in_progress", output=[])
     yield dict(type="response.created", response=reply)
     if summarize:
@@ -25,9 +25,11 @@ def responses(seq, tokens, summarize=False):
         yield dict(type="response.completed", response=dict(reply, output=[item], status="completed",
                    usage=dict(input_tokens=tokens, output_tokens=16, total_tokens=tokens+16)))
         return
-    args = json.dumps({"cmd": "pwd"})
-    call = dict(id=f"fc_{seq}", type="function_call", name="exec_command",
+    args = json.dumps({"cmd": "pwd"} if payload is None else payload)
+    call = dict(id=f"fc_{seq}", type="function_call", name=tool,
                 call_id=f"call_{seq}", status="in_progress", arguments="")
+    if namespace:
+        call["namespace"] = namespace
     yield dict(type="response.output_item.added", output_index=0, item=call)
     yield dict(type="response.function_call_arguments.delta", output_index=0, item_id=call["id"], delta=args)
     yield dict(type="response.function_call_arguments.done", output_index=0, item_id=call["id"], arguments=args)

@@ -14,6 +14,7 @@ for cli in codex opencode dsh; do
 done
 python3 -B verify.py offline-demo
 python3 -Bu test_opencode.py --run skill-demo
+python3 -Bu test_catalog.py --run catalog-demo
 ```
 
 `probe` 要求真实模型加载技能、从原片提取并查看首帧、写下视频信息。`whitebox` 使用 v8c 原版任务正文，仅调整技能路径及输出路径。默认取 `v8d/h4/items.jsonl` 第 1 行，用 `--items` 和从 1 开始的 `--row` 选择其他完整原片。对照时给三种客户端传同一行和同一批次名。每个批次内同一客户端和原片只允许新建一次。
@@ -104,10 +105,18 @@ python3 -B verify.py restored-scene01 --video
 - `batch01` 三个客户端各处理两条离线任务并读回压缩报文。`batch02` 首个 dsh 进程启动后调度器退出，重启接管后两条任务各执行一次。`batch03` 启动前拒绝重复 ID，另一个单条离线测试中首个工作进程被刻意终止，记录退出码 -9，自动重试成功。`packed01` 从探测副本压缩 24 次交换，用 v8c `check`、`restore` 读取，均无缺口。
 - `delivery01` 使用 OpenCode 实际成片复核，239 帧通过。少一帧但时长仍在容差内的副本，以及帧数相同但时长超差 0.397 秒的副本都被拒绝。
 - `probe01` 三种客户端各完成 8 次真实模型调用，均识别紫色手套和装有黄色液体的试管。Codex 和 dsh 各有 6 次在 SSE 终止事件之后关闭连接，原始记录保留为传输未完成。首轮 dsh 的 Files 尝试被拒，未单独记录 multipart 文件。后续在中继读取最后的 HTTP 分块，并单独存储 Files 回退报文。
-- Codex 配置和服务端为 262,144，客户端事件中的有效窗口为 249,036，即原生预留 5% 后的值。设置的自动压缩阈值 230,144 低于该值。探测没有触发长上下文压缩。
+- 初始 Codex 镜像 `33e4018d` 配置和服务端为 262,144。客户端采用未知模型的原生预留 5%，事件中有效窗口为 249,036。自动压缩阈值 230,144 低于该值。
 - OpenCode 原镜像 `08b8dc77` 缺少 ripgrep，原生 skill 工具报错后用 read 加载了正文。更新镜像 `5f8f00a3` 加入 ripgrep 15.0.0。`skill01` 使用本地 SSE 测试服务驱动实际 skill 调用和同会话恢复，原生工具已通过。
 - `probe02` 在更新后的 OpenCode 镜像上经真实模型调用原生 skill 工具并查看首帧，6 次请求全部 HTTP 200，传输完整。技能探测指定固定标题，省去单独的标题生成请求。正式任务保留原生命名行为。
 - `pressure03` 在三种原生 CLI 中用离线 SSE 模拟用量和摘要。Codex、OpenCode 在报告输入 226,048 token 后继续调用工具，报告 231,168 后发起摘要。dsh 的本地估算还需要真实内容，模拟服务逐次发送 80,000 个字符，第 12 个请求为摘要。三者的下次请求均包含唯一的测试摘要标记，测试端随后故意返回 400 结束。该实验只验证原生压缩和接入逻辑，不计入模型实测。
+
+## Codex 262,144 有效窗口
+
+后续新任务在 262,144 / 230,144 / 32,000 组合下使用 `ad0e24dd` 镜像内的 [model_catalog_json](https://developers.openai.com/codex/config-reference)。`codex_catalog.py` 断网读取同版本 CLI 自带目录，保留完整原生条目，根据 [0.178.0 的未知模型默认值](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/models-manager/src/model_info.rs) 和其实际渲染指令增补 DeepSeek 条目。[有效窗口计算](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/protocol/src/openai_models.rs) 的比例设为 100%。服务端及客户端窗口仍为 262,144，自动压缩阈值仍为 230,144。旧会话保留原镜像与配置。
+
+直接使用未渲染的模板会多出不可用的 `update_plan` 说明，`catalog01` 因此被弃用。`catalog07` 和 `catalog09` 在无外网容器内各对比 11 对请求，原生工具定义、开发者指令正文、用户输入和帧图相同。实际执行了读取技能、修改文件、查看源片首帧、读写目标、自动压缩、恢复同一线程和再次完成目标。原始配置事件为 249,036，启用原生目录后为 262,144。`catalog08` 验证新默认配置能自动压缩并带上摘要继续。
+
+原镜像登录 shell 重置 PATH，`scene01` 有一次 `apply_patch: command not found`，后续通过非登录 shell 更新成功。新镜像把同一原生 helper 链接到 `/usr/local/bin/apply_patch`。`catalog09` 使用登录 shell 验证。以上目录对照都使用本地 SSE 响应，不占用实际推理。
 
 ## 同一原片的完整白模
 
