@@ -24,10 +24,15 @@ mount_overlay() {
 flags=(--pull never --user "$(id -u):$(id -g)" --ipc host -w "$work${stage:+/$stage}"
     -v "$here:$here:ro" -v "$work:$work" -v "$cache:$cache"
     --mount "type=bind,src=$model,dst=$model,readonly"
-    --mount "type=bind,src=$data,dst=$data,readonly"
     -e Q4_DATA="$data" -e Q4_MODEL="$model"
     -e OPENMAIC_TOOL_TOKEN_MODE=control -e HF_HUB_OFFLINE=1 -e USE_HUB_KERNELS=0
     -e TOKENIZERS_PARALLELISM=false -e HF_HOME="$cache/hf" -e XDG_CACHE_HOME="$cache/xdg"
     -e MODELSCOPE_CACHE="$cache/ms" -e HF_MODULES_CACHE="$cache/modules" -e HOME="$cache"
     -e OMP_NUM_THREADS=1 -e MKL_NUM_THREADS=1 -e OPENBLAS_NUM_THREADS=1)
+if [[ "$data" != "$work" ]]; then
+    flags+=(--mount "type=bind,src=$data,dst=$data,readonly")
+fi
+if [[ -n ${Q4_ASSETS:-} ]]; then
+    flags+=(--mount "type=bind,src=$Q4_ASSETS,dst=$Q4_ASSETS,readonly")
+fi
 mount_overlay qwen4_moe.py swift/template/templates/qwen4_moe.py

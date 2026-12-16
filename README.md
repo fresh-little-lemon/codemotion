@@ -2,6 +2,14 @@
 
 面向 Three.js、Blender 等代码生成三维场景、动画和视频任务的模型研发项目。
 
+## 入口
+
+- [多模态轨迹导出](src/codemotion/trajectory/README.md) 从会话和压缩抓包生成 ms-swift 样本，逐行追溯原片、工具调用和图片。
+- [Qwen4-35B-A3B 训练](exp/qwen4-sft/README.md) 在 H5 上准备 256K 拼包、启动全参训练并记录私有指标。
+- [多客户端白模实验](exp/harnesses/README.md) 在 Codex、OpenCode 和 dsh 中接入白模任务、抓包和交付检查。
+- [H4 调优批次](exp/v8f/README.md) 管理 256 并发的 Claude Code 真实任务。
+- [Codex 跨会话通信](exp/codex-sessions/README.md) 演示启动、插话、排队和回执。
+
 ## 工作区
 
 - 本机只保存源码、轻量配置、脚本和文档，不下载数据、运行产物、模型或镜像包。
@@ -14,6 +22,4 @@
 
 ## 凭据
 
-服务器项目私有密钥位置：`.secrets/modelscope/token`（权限 0600，不提交 Git）。后续会话在服务器程序内部读取，不打印、不复制到产物或镜像。
-
-ModelScope token 使用服务器用户级凭据存储，不放在项目、配置示例、日志或 Git 中。脚本从 SDK 凭据或受控环境变量读取，不硬编码。
+服务器端 ModelScope 凭据可使用 SDK 的用户级存储或项目下的 `.secrets/modelscope/token`。SwanLab 凭据在 H5 的 `~/.config/codemotion/swanlab.token`。令牌文件权限为 0600，禁止把密钥写入 Git、镜像、命令参数、实验记录或训练数据。

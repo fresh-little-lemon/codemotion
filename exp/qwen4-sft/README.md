@@ -37,7 +37,27 @@ docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' "$cid"
 
 容器命令、ID、日志和退出码按启动时间写入 `runs/$Q4_TAG/$stage/`。容器返回 ID 表示已提交。训练启动后应看到两组 `packing checked` 和真实训练步数。
 
-## 已做验证
+## 本轮正式任务
+
+H5 上的 `v8b-final` 于北京时间 2026-12-17 01:10:31 启动。容器为 `codemotion-q4-v8b-final-full-20261216T171031Z`，模型及 Swift 日志在项目根目录下的 `output/v8b/v0-20261217-011055`。本轮采用 [轨迹导出模块](../../src/codemotion/trajectory/README.md) 的完整训练集。9,692 条训练样本拼为 8,435 包，训练 1,687 步。230 条留出样本拼为 190 包，每次验证 38 步。两组 `packing checked` 通过。首批 16 步共 16 次实际参数更新，无跳步。
+
+```bash
+cd /data/data1/lwm_workspace/gsy/codemotion/exp/qwen4-sft
+python3 -B status.py v0-20261217-011055
+docker logs --tail 30 "$(cat runs/v8b-final/full/latest.cid)"
+```
+
+`status.py` 读取容器状态、原生日志、检查点索引和磁盘剩余量。Swift 可能重复写同一步，`step` 取最大的迭代编号，`optimizer.updated` 和 `skipped` 则分别取自 Megatron 日志。先看是否真正更新，再看 loss 和梯度。`index_matches` 检查导出索引和分片清单。导出尚未写完时该值可能为 false。单份模型按压测结果估算约 104 GiB，轮换期间要为三份模型暂留约 313 GiB。当前配置仅保留最近两份，权重未包含优化器状态，无法无损续接中断的优化器进度。
+
+### SwanLab
+
+[本轮私有实验](https://swanlab.cn/@3d-code-gen-cogevol/codemotion/runs/qzrl9pj8) 由独立的 `cm-metrics-v0-20261217-011055` 上传。训练容器不接触 SwanLab 凭据。上传器以只读方式挂载 `~/.config/codemotion/swanlab.token`，只上报允许的配置、统计和指标，关掉终端转发与环境探测。SwanLab 端的汇总值可与 `logging.jsonl` 相互核对。
+
+新任务在产生 `args.json` 后执行 `Q4_TAG=<任务标签> bash metrics.sh <Swift版本目录名>` 一次。状态保存在 `runs/<任务标签>/swanlab-<版本>/`。上传容器退出后，检查 `docker logs --tail 30 cm-metrics-<版本>`，再用 `docker start cm-metrics-<版本>` 按持久化实验 ID 恢复。`sent.json` 只记录本地交给 SDK 的进度，远端到账情况以项目页面为准。训练容器遭系统强制终止时可能来不及写退出码，此时用 `status.py` 核实训练状态。
+
+## 压力测试与数据核查
+
+正式训练之前，用 4 条真实训练样本组成 3 个压力测试包并执行 3 次参数更新，另用 1 个留出包验证。压测的验证损失为 0.75459933，25 个模型分片完整导出，退出码为 0。仅清除压测权重，保留 `runs/diag-visual-plan/probe/` 日志。正式版本从原始基座独立启动，学习率从预热起点逐步升至 3e-5。
 
 2026-12-17 的真实数据 CPU 诊断覆盖了长度 262124 的单条、含 111993 个视觉 token 的单条及 262106 的双会话包。三包经过缓存加载和逐 token 标签、位置边界检查，见 H5 `runs/diag-visual-plan/diag.log`。另有 3 行共 5 张极窄图片触发长宽比限制。独立副本保留原图像素，将短边居中补白到 32 像素，均通过检查，见 `runs/diag-ratio/diag.log`。正式输入和图片由数据准备流程单独处理。
 
