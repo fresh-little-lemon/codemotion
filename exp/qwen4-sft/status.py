@@ -3,9 +3,11 @@
 import argparse
 import json
 import math
+import os
 import re
 import shutil
 import subprocess
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -93,9 +95,9 @@ def checkpoint(path):
     return state
 
 
-def status(out, tag):
+def status(out, tag, cid=None):
     work = Path(__file__).resolve().parent / "runs" / tag
-    cid = (work / "full/latest.cid").read_text().strip()
+    cid = cid or (work / "full/latest.cid").read_text().strip()
     train = docker_state(cid)
     job = train.get("name", "")
     if not job.startswith("codemotion-q4-" + tag + "-full-"):
@@ -129,14 +131,73 @@ def status(out, tag):
     return report
 
 
+def signature(record):
+    trainer = record["trainer"]
+    uploads = record.get("swanlab", {})
+    return (
+        trainer["status"],
+        trainer["exit_code"],
+        record["step"],
+        record["optimizer"]["updated"],
+        record["optimizer"]["skipped"],
+        record["last_eval"],
+        record["checkpoints"],
+        record["invalid"],
+        uploads.get("latest_local_step"),
+        uploads.get("uploader", {}).get("status"),
+    )
+
+
+def follow(out, tag):
+    """Write compact, version-bound receipts, independently of the workstation or CLI."""
+    import fcntl
+
+    work = Path(__file__).resolve().parent / "runs" / tag
+    cid = (work / "full/latest.cid").read_text().strip()
+    path = work / (out.name + ".progress.jsonl")
+    os.umask(0o077)
+    previous = None
+    with path.open("a", encoding="utf8") as log:
+        fcntl.flock(log, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        while True:
+            try:
+                record = status(out, tag, cid)
+            except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                key = ("error", type(exc).__name__)
+                if previous != key:
+                    print(
+                        json.dumps(
+                            dict(utc=datetime.now(timezone.utc).isoformat(), observation_error=key[-1])
+                        ),
+                        file=log,
+                        flush=True,
+                    )
+                    previous = key
+                time.sleep(60)
+                continue
+            key = signature(record)
+            if previous != key:
+                print(json.dumps(record, allow_nan=False, separators=(",", ":")), file=log, flush=True)
+                previous = key
+            if record["trainer"]["status"] in ("exited", "dead"):
+                return
+            time.sleep(60)
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("model", help="Swift version directory, e.g. v0-20261217-011055")
     ap.add_argument("--tag", default="v8b-final")
+    ap.add_argument(
+        "--follow", action="store_true", help="record state transitions until the trainer exits"
+    )
     ap.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2] / "output/v8b")
     args = ap.parse_args()
     if not re.fullmatch(r"v\d+-\d+-\d+", args.model) or not re.fullmatch(
         r"[A-Za-z0-9][\w.-]*", args.tag
     ):
         ap.error("invalid model directory name or experiment tag")
-    print(json.dumps(status(args.root / args.model, args.tag), indent=2, allow_nan=False))
+    if args.follow:
+        follow(args.root / args.model, args.tag)
+    else:
+        print(json.dumps(status(args.root / args.model, args.tag), indent=2, allow_nan=False))

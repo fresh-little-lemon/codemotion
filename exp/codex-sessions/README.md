@@ -13,6 +13,16 @@ python exp/codex-sessions/handshake.py --test
 3. `thread/queue/add` 将下一条消息交给同一个运行中的服务。队列返回的 ID 只表明已排队。
 4. 收到 `turn/completed` 后用 `thread/turns/list` 读取带本次随机标记的回复。等服务自行启动下一轮，检查第二次回复和 `thread/queue/list`。不要与自动消费并发调用 `thread/queue/start`。
 
+## 巡检与恢复
+
+训练容器、指标上传器和只读状态记录进程位于 H5。独立 Codex CLI 会话通过 SSH 查阅这些原始证据。记录会话 ID 后，主会话可以通过 `thread/turns/list` 获取已经保存的回复。单独启动的 App Server 在读取其他进程仍在执行的 turn 时可能显示 `interrupted`。先核对实际执行进程与最近事件，再决定是否需要恢复。
+
+如果本机巡检进程已退出而 H5 仍在训练，可以在相同的 CodeMotion 工作目录按 UUID 恢复巡检，任务保持只读。
+
+```powershell
+codex exec resume --yolo --json -m gpt-6.2-sol -c 'model_reasoning_effort="low"' <巡检会话ID> '从上次检查点继续只读核对 H5 的进度、优化器、导出和指标。'
+```
+
 ## 现场验证
 
 2026-12-17 通过本机 CLI 建立了独立的非交互式巡检会话，使用 `codex exec --yolo --json -m gpt-6.2-sol -c 'model_reasoning_effort="low"'`。巡检只读 H5 的训练状态、日志、指标进度与磁盘。另用 `codex exec resume` 在已结束的独立会话中验证上下文延续。

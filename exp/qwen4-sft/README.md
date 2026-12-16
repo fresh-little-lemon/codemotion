@@ -49,6 +49,10 @@ docker logs --tail 30 "$(cat runs/v8b-final/full/latest.cid)"
 
 `status.py` 读取容器状态、原生日志、检查点索引和磁盘剩余量。Swift 可能重复写同一步，`step` 取最大的迭代编号，`optimizer.updated` 和 `skipped` 则分别取自 Megatron 日志。先看是否真正更新，再看 loss 和梯度。`index_matches` 检查导出索引和分片清单。导出尚未写完时该值可能为 false。单份模型按压测结果估算约 104 GiB，轮换期间要为三份模型暂留约 313 GiB。当前配置仅保留最近两份，权重未包含优化器状态，无法无损续接中断的优化器进度。
 
+### 本地巡检断开时的记录
+
+H5 从第 40 步开始运行 `python3 -B status.py v0-20261217-011055 --follow`，写入 `runs/v8b-final/v0-20261217-011055.progress.jsonl`。启动时固定训练容器 ID，看到步数、验证、导出分片、上传状态或异常变化才追加，训练退出后自动结束。脚本只看训练状态，不读取密钥，不向训练进程发送信号。记录文件有独占锁，查看时直接用 `tail`。
+
 ### SwanLab
 
 [本轮私有实验](https://swanlab.cn/@3d-code-gen-cogevol/codemotion/runs/qzrl9pj8) 由独立的 `cm-metrics-v0-20261217-011055` 上传。训练容器不接触 SwanLab 凭据。上传器以只读方式挂载 `~/.config/codemotion/swanlab.token`，只上报允许的配置、统计和指标，关掉终端转发与环境探测。SwanLab 端的汇总值可与 `logging.jsonl` 相互核对。
