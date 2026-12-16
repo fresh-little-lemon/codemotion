@@ -73,6 +73,11 @@ def main():
         else:
             assert clips.isdisjoint(old)
 
+    run_host(out, a.context_window, a.medium_output, a.action == "plan")
+
+
+def run_host(out, context_window, medium_output, plan):
+    state = Path.home() / ".local/state/codemotion"
     sys.path[:0] = [str(runner), os.environ["PYTHONPATH"]]
     from whitebox_orchestrator.cli import main as orchestrate
     from whitebox_orchestrator.container_environment import container_environment
@@ -80,7 +85,7 @@ def main():
     from whitebox_orchestrator.settings import ModelSettings, RunSettings
     from whitebox_orchestrator.task_state import _local_database
 
-    budget = limits(a.context_window, a.medium_output)
+    budget = limits(context_window, medium_output)
     cfg = json.loads((runner / (host + ".json")).read_text())
     model = json.loads((runner / "model.json").read_text())
     budget.apply(model, cfg)
@@ -92,7 +97,7 @@ def main():
         max_concurrency=256,
     )
     if host == "h5":
-        os.environ["CODEMOTION_STATE_DIR"] = str(state / "v8d/h5")
+        os.environ["CODEMOTION_STATE_DIR"] = str(state / out.name / "h5")
     else:
         os.environ.pop("CODEMOTION_STATE_DIR", None)
     layout = OutputLayout(out / host, model["model_name"])
@@ -121,7 +126,7 @@ def main():
             ),
             flush=True,
         )
-        if a.action == "plan":
+        if plan:
             return
         layout.root.mkdir(parents=True, exist_ok=True)
         layout.state_db.parent.mkdir(parents=True, exist_ok=True)
