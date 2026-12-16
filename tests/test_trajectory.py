@@ -96,6 +96,23 @@ def test_sidechains_compaction_and_order(tmp_path):
     assert next(windows(child, "subagents/agent-test"))[1][0].role == "subagents/agent-test"
 
 
+def test_overlapping_request_ids_in_one_file(tmp_path):
+    parent = reply("same")
+    child = reply("same", agentId="child")
+    child["message"]["id"] = "child-only"
+    path = write(
+        tmp_path / "shared.jsonl",
+        [
+            request("same", tail=["root"]),
+            request("same", tail=["work"], agentId="child"),
+            child,
+            parent,
+        ],
+    )
+    bindings = {(chain[0].role, chain[0].mid) for _, chain, _ in windows(path, "main")}
+    assert bindings == {("main", "msame"), ("child", "child-only")}
+
+
 def test_old_sidechain_needs_a_unique_wire_id(tmp_path):
     row = reply("y", agentId="y", isSidechain=True)
     del row["requestRef"], row["requestId"]

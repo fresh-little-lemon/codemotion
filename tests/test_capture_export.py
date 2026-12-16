@@ -116,6 +116,27 @@ def test_distinct_actor_with_same_request_ref_and_real_capture(tmp_path):
     }
 
 
+def test_subagent_retains_parent_tool_and_role(tmp_path):
+    meta = build_fixture(tmp_path)
+    child = tmp_path / "t/subagents/agent-child.meta.json"
+    child.write_text(
+        json.dumps(dict(agentType="reviewer", toolUseId="agent01", spawnDepth=1, description="ignored"))
+    )
+    _, stats, issues = export_job((tmp_path, meta, False))
+    assert not issues and stats["subagent_rows"] == 1
+    records = [
+        json.loads(file.read_text())["provenance"]
+        for file in (tmp_path / "ms-swift-sft/raw").glob("*.json")
+    ]
+    [link] = [r for r in records if r.get("parent_tool_call_id")]
+    assert (link["agent_type"], link["parent_tool_call_id"], link["spawn_depth"]) == (
+        "reviewer",
+        "agent01",
+        1,
+    )
+    assert "description" not in link
+
+
 def test_corrupt_capture_fragment_fails_closed(tmp_path):
     meta = build_fixture(tmp_path)
     with sqlite3.connect(tmp_path / "wire.db") as db:

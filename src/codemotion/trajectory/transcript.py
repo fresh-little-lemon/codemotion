@@ -21,6 +21,20 @@ def streams(path):
                 yield child, child.relative_to(side).with_suffix("").as_posix()
 
 
+def lineage(path):
+    """Copy only the three run-independent fields needed to follow the delegation."""
+    meta = path.with_suffix(".meta.json")
+    if not meta.is_file():
+        return {}
+    row = loads(meta.read_bytes())
+    fields = {
+        "agentType": "agent_type",
+        "toolUseId": "parent_tool_call_id",
+        "spawnDepth": "spawn_depth",
+    }
+    return {name: row[key] for key, name in fields.items() if row.get(key) is not None}
+
+
 def blocks(content):
     if isinstance(content, list):
         return content
@@ -68,6 +82,7 @@ def windows(path, actor, capture=None, issues=None):
     """Only capture client-visible assistant turns. Preserved compact context is input only."""
     groups = defaultdict(list)
     lookup = {}
+    by_ref = defaultdict(list)
     legacy = {}
     cuts = defaultdict(int)
     stats = Counter()
@@ -85,13 +100,26 @@ def windows(path, actor, capture=None, issues=None):
             elif typ == "api-request":
                 stats["requests"] += 1
                 call = Call(r["id"], line, branch, r)
-                lookup[call.ref] = call
+                lookup[(branch, call.ref)] = call
+                by_ref[call.ref].append(call)
                 groups[(branch, cuts[branch])].append(call)
             elif typ == "assistant":
-                if ref in lookup:
-                    call = lookup[ref]
-                    if branch != call.role and (r.get("agentId") or r.get("isSidechain")):
-                        call.role = branch
+                call = lookup.get((branch, ref))
+                # Some older clients only set the agent identity on the response.
+                # A bare reference may only bind an unambiguous request.
+                if call is None and ref and len(by_ref.get(ref, ())) == 1:
+                    candidate = by_ref[ref][0]
+                    if (
+                        candidate.role == "main"
+                        and not candidate.mid
+                        and not candidate.request.get("agentId")
+                    ):
+                        candidate.role = branch
+                        call = candidate
+                        lookup[(branch, ref)] = candidate
+                    elif not r.get("agentId") and not r.get("isSidechain"):
+                        call = candidate
+                if call is not None:
                     call.append(r, line)
                 elif branch != "main" and r.get("message", {}).get("id"):
                     mid = r["message"]["id"]

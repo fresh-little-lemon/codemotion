@@ -7,7 +7,6 @@ import queue
 import shutil
 import subprocess
 import threading
-import time
 import uuid
 from contextlib import contextmanager
 from pathlib import Path

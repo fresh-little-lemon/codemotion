@@ -11,7 +11,7 @@ from pathlib import Path
 
 from .capture import Capture, loads
 from .swift import Renderer, dump
-from .transcript import blocks, streams, windows
+from .transcript import blocks, lineage, streams, windows
 
 
 def same_assistant(a, b):
@@ -125,6 +125,7 @@ def export_job(item):
     seen = set()
     try:
         for path, actor in streams(batch / rec["transcript"]):
+            delegation = lineage(path) if actor != "main" else {}
             counter = {}
             for window, chain, counter in windows(path, actor, cap, issues):
                 for row, tgt, eid, branch in segment(
@@ -149,6 +150,7 @@ def export_job(item):
                         compact_index=window,
                         request_exchange=eid,
                         targets=tgt,
+                        **delegation,
                     )
                     # Keep the inspectable form of tools in raw, serialize for the Swift loader.
                     data = {**row, "tools": json.loads(row["tools"]), "provenance": prov}
