@@ -29,3 +29,5 @@
 **/node_modules/
 **/__pycache__/
 .venv/
+/.pytest_cache/
+/docs/ref/OpenMAIC-Qwen4-H5-256K-训练交接-20261216/
