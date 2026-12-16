@@ -8,7 +8,7 @@ import os
 import tempfile
 
 
-def inventory(root):
+def inventory(root, *, allow_pending=False):
     success, other = [], []
     ids = set()
     seen = set()
@@ -26,7 +26,7 @@ def inventory(root):
                 ids.add(key)
                 record = records.pop(key)
                 assert record["state"] == src["state"] and record["status"] == src["status"]
-                if src["state"] in ("pending", "running"):
+                if src["state"] == "running" or (src["state"] == "pending" and not allow_pending):
                     raise ValueError(f"{key} still active")
                 row = {
                     k: src[k]
@@ -86,9 +86,16 @@ def inventory(root):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("batch_dir", type=Path)
+    ap.add_argument(
+        "--stopped",
+        action="store_true",
+        help="Index completed items in a stopped batch and exclude undispatched items",
+    )
     a = ap.parse_args()
     root = a.batch_dir.resolve(strict=True)
-    success, other = inventory(root)
+    if (root / "training-index").exists():
+        ap.error("training-index exists, preserve the previous snapshot")
+    success, other = inventory(root, allow_pending=a.stopped)
     summary = {
         "completed": len(success),
         "excluded": len(other),

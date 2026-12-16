@@ -11,4 +11,16 @@
 - `trace/` 和 `wire-store/` 共同保存请求日志和报文。关闭滚动丢弃，压缩器逐条提交，可用仓库内 v8c 的 wire.py 还原。抓包压缩时原始文件会在写入验证后清除，不要只复制其中一个目录。
 - H4 的调度库在产物目录，H5 的调度库在 H5 本地 `~/.local/state/codemotion/v8e/h5/batch_state.sqlite3`，两边导出的人可读清单都在共享盘。恢复运行需保留调度库和同一份输入清单。
 
-停批后使用 [训练索引说明](../v8d/TRAINING-INDEX.md) 中的工具，将批次改为 v8e。对帧数相同的记录，可继续执行 `python3 ../v8d/trace_view.py ../../data/deepseek-v41-flash-1214/v8e` 验证代理日志、请求 ID、报文索引、分块和 transcript，生成 `aligned-complete.jsonl` 与 `aligned-review.jsonl`。记录中的 incomplete_responses 表示传输未正常收尾的次数，已保留的中断报文也计入抓包。
+## 停批快照
+
+2026-12-16 23:53 北京时间停止两端调度。约 4 小时 59 分钟共交付 103 条，H4 为 47 条，H5 为 56 条，合计平均 20.7 条/小时。最后一小时 H4 完成 6 条，H5 完成 15 条。剩余 2,383 条未派发，512 条因停批可续跑，另有 2 条因 HTTP 400 留待处理。这两条末轮实际输入分别为 110,178 和 108,244 token，申请输出 31,072，均已超出引擎 131,072 的容量。两种上下文对照见[首小时测量](../v8f/CONTEXT.md)。
+
+`v8e/training-index/completed.jsonl` 只收录真实完成且输出文件存在的条目。`excluded.jsonl` 保存其余条目的状态。全部 103 条成片帧数一致，时长最大偏差 0.001333 秒，源片、场景、会话、请求索引与压缩报文均可定位。`aligned-complete.jsonl` 包含 23,564 次 HTTP 交换的覆盖统计，全部 103 条通过报文关联检查。其中 95 条的帧率分数也完全相同，95 条从未出现中断响应，两个条件均满足的有 88 条。
+
+```bash
+cd /data/data1/lwm_workspace/gsy/codemotion/exp/v8d
+batch=../../data/deepseek-v41-flash-1214/v8e
+jq -c 'select(.same_fps and .incomplete_responses == 0)' "$batch/training-index/aligned-complete.jsonl"
+```
+
+新批次停派并完成状态导出后，可执行 `python3 -B inventory.py --stopped "$batch"`，再执行 `pair_views.py` 与 `trace_view.py`。有运行中任务时会拒绝生成，已有索引保持不变。筛选出的 v8e 项与 v8b 的 SFT 数据相互独立。
