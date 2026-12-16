@@ -61,13 +61,14 @@ def watch(keep):
             time.sleep(5)
 
 
-def paired_gateways(rows, plan):
+def gateway_routes(rows, plan, cached):
     """Route only new captures, preserving active containers and their endpoints."""
     from whitebox_orchestrator import cli
     from whitebox_orchestrator.containers import BatchContainers
-    assignment = {row["id"]:18114+i%2 for i,row in enumerate(rows)}
+    ports = (18116, 18115) if cached else (18114, 18115)
+    assignment = {row["id"]:ports[i % len(ports)] for i,row in enumerate(rows)}
     if not plan:
-        for port in (18114,18115):
+        for port in ports:
             with urllib.request.urlopen(f"http://172.17.0.1:{port}/docs",timeout=5) as response:
                 assert response.status == 200
 
@@ -80,7 +81,7 @@ def paired_gateways(rows, plan):
                                   layout,item,continue_session,**kwargs)
 
     cli.BatchContainers = Paired
-    print("new v8f tasks alternating Docker gateway ports 18114 and 18115",flush=True)
+    print("gateway ports for new v8f tasks",ports,flush=True)
 
 
 def launch(keep, plan):
@@ -124,7 +125,9 @@ def launch(keep, plan):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=("plan", "run", "watch"))
-    parser.add_argument("--gateway-pair", action="store_true")
+    route = parser.add_mutually_exclusive_group()
+    route.add_argument("--gateway-pair", action="store_true")
+    route.add_argument("--gateway-cache", action="store_true")
     args = parser.parse_args()
     rows = records(manifest)
     validate(rows)
@@ -132,6 +135,6 @@ if __name__ == "__main__":
     if args.action == "watch":
         watch(keep)
     else:
-        if args.gateway_pair:
-            paired_gateways(rows,args.action == "plan")
+        if args.gateway_pair or args.gateway_cache:
+            gateway_routes(rows,args.action == "plan",args.gateway_cache)
         launch(keep, args.action == "plan")
