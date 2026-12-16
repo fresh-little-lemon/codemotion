@@ -10,6 +10,7 @@
 for cli in codex opencode dsh; do
     python3 -Bu check_env.py "$cli" --run env-demo
     python3 -Bu run.py "$cli" --run offline-demo --mode offline
+    python3 -Bu test_limits.py "$cli" --run pressure-demo
 done
 python3 -B verify.py offline-demo
 python3 -Bu test_opencode.py --run skill-demo
@@ -60,3 +61,4 @@ python3 -B verify.py scene-demo
 - `probe01` 三种客户端各完成 8 次真实模型调用，均识别紫色手套和装有黄色液体的试管。Codex 和 dsh 各有 6 次在 SSE 终止事件之后关闭连接，原始记录保留为传输未完成。首轮 dsh 的 Files 尝试被拒，未单独记录 multipart 文件。后续在中继读取最后的 HTTP 分块，并单独存储 Files 回退报文。
 - Codex 配置和服务端为 262,144，客户端事件中的有效窗口为 249,036，即原生预留 5% 后的值。设置的自动压缩阈值 230,144 低于该值。探测没有触发长上下文压缩。
 - OpenCode 原镜像 `08b8dc77` 缺少 ripgrep，原生 skill 工具报错后用 read 加载了正文。更新镜像 `5f8f00a3` 加入 ripgrep 15.0.0。`skill01` 使用本地 SSE 测试服务驱动实际 skill 调用和同会话恢复，原生工具已通过。
+- `pressure03` 在三种原生 CLI 中用离线 SSE 模拟用量和摘要。Codex、OpenCode 在报告输入 226,048 token 后继续调用工具，报告 231,168 后发起摘要。dsh 的本地估算还需要真实内容，模拟服务逐次发送 80,000 个字符，第 12 个请求为摘要。三者的下次请求均包含唯一的测试摘要标记，测试端随后故意返回 400 结束。该实验只验证原生压缩和接入逻辑，不计入模型实测。
