@@ -1,0 +1,48 @@
+# CodeMotion 多客户端白模实验
+
+每个 `run.py` 进程只处理一段完整原片，保留工作区、模型报文和原生会话。生产批次的调度、调参和镜像不受影响。命令都在 H4 的 `/data/data1/lwm_workspace/gsy/codemotion/exp/harnesses` 运行。
+
+## 运行
+
+镜像继承 `codemotion:v8c-fps`。只需在 H4 首次构建或升级版本时执行 `bash build.sh`。构建会从公开 npm 仓库获取 CLI，镜像和构建日志都留在 H4。`check_env.py` 检查只读原片、技能、FFmpeg、预检程序、网络和 SwiftShader。`offline` 使用一个本地 HTTP 400 测试端点核验原生配置、失败记录和会话。上述两项均不向模型发请求。
+
+```bash
+for cli in codex opencode dsh; do
+    python3 -Bu check_env.py "$cli" --run env-demo
+    python3 -Bu run.py "$cli" --run offline-demo --mode offline
+done
+python3 -B verify.py offline-demo
+```
+
+`probe` 要求真实模型加载技能、从原片提取并查看首帧、写下视频信息。`whitebox` 使用 v8c 原版任务正文，仅调整技能路径及输出路径。默认取 `v8d/h4/items.jsonl` 第 1 行，用 `--items` 和从 1 开始的 `--row` 选择其他完整原片。对照时给三种客户端传同一行和同一批次名。每个批次内同一客户端和原片只允许新建一次。
+
+```bash
+python3 -Bu run.py codex --run probe-demo --mode probe --row 1
+python3 -Bu run.py codex --run scene-demo --mode whitebox --row 1
+python3 -B verify.py scene-demo
+```
+
+## 原生行为和差异
+
+| 客户端 | 目标和技能 | 协议及会话 |
+|---|---|---|
+| Codex 0.178.0 | [App Server](https://developers.openai.com/codex/app-server) 的 `thread/goal/set` 启动原生目标，`.agents/skills` | Responses，`.codex/sessions/**/rollout-*.jsonl` |
+| OpenCode 1.19.6 | `opencode run --format json --thinking --auto`，`.config/opencode/skills`。该版 run 无持久目标开关，外部交付检查失败时按 `--session` 续跑 | Chat Completions，`.local/share/opencode/opencode.db`，保留同目录数据库附属文件 |
+| dsh 0.3.0-rc.3 | [完整 SDK](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/sdk/server/README.md) 的 `session/query` 执行 `/goal`，等待 `session.query.completed`，`.dsh/skills` | Messages，`.dsh/sessions/*/<id>/session.v4.jsonl.zstd`，读取所有 zstd 帧 |
+
+三种客户端使用同一模型 `deepseek-v4.1-flash`，H4 网关在 `127.0.0.1:18105`。默认窗口 262,144，输出 32,000，目标压缩阈值 230,144。`--context` 沿用 v8d 的上下文规则，仅用于与实际服务窗口匹配。原生压缩触发依赖各客户端的计数与检查时机。
+
+- Codex 用 [model_context_window 和 model_auto_compact_token_limit](https://developers.openai.com/codex/config-reference)。CLI 没有最大输出配置项，转发时补入 `max_output_tokens`。`trace/<id>/native` 保存原始头字段、请求体和分块传输体，用转发头 `X-CodeMotion-Request` 关联。
+- OpenCode 设置 `limit.context`、`limit.input` 和 `limit.output`。按 [1.19.6 源码](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/opencode/src/session/overflow.ts)，可用空间为输入上限减去 `compaction.reserved`。
+- dsh 设置模型和 [compaction-basic](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/compaction/compaction-basic/README.md) 的 `thresholdRatio`、`headroomTokens` 和摘要生成上限。使用镜像内 Node 24.22.3，关闭远端会话日志上传。
+
+## 保存与检查
+
+任务容器使用非 root 身份、`--network none`、6 CPU 和 2 GiB 共享内存。容器没有 Docker 端口或套接字，只挂载本条任务的专用模型套接字，代理只允许对应的模型路径。CLI 用 `EMPTY` 作占位。容器内输入、技能、任务正文只读，输出写在 `/home/node/project/results`。原片及工作区均留在 H4。
+
+产物根目录为 `../../data/deepseek-v41-flash-1214/harnesses/<批次名>/<客户端>/deepseek-v4.1-flash/`。
+
+- `goal/<id>.txt` 为实际目标，`workspace/<id>` 包含场景、原生会话、输入配置和渲染日志。通过 v8c 时长、解码及空画面检查后，交付视频硬链接到 `whitebox/<id>.mp4`。通过交付检查不代表视觉质量已经达标。
+- `trace/<id>/log` 记录运行配置、镜像 ID、绑定会话 ID、CLI 标准输出、标准错误、控制输入与失败栈。OpenCode 目标作为命令行参数传入，原文见任务文件。
+- `trace/<id>/<id>.jsonl`、同名 `.journal.jsonl` 和 `.wire/` 由 v8c 抓包器写入，保留所有应用层报文和未正常结束的部分。未启用滚动删除或外部压缩。保留完整 `trace` 和 `workspace`，不可只复制 CLI 输出。
+- `verify.py <批次名>` 在任务停下后读取会话 ID、原生记录、抓包日志和正文，检查会话对应、请求是否有结束记录、正文长度、技能发现和首批请求输出上限。`result` 单独记录成功或失败，`incomplete_responses` 统计未正常结束的响应。
