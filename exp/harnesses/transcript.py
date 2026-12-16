@@ -6,7 +6,7 @@ import sqlite3
 import sys
 
 from run import DATA, DRIVERS, MODEL, ident
-from verify import native_session, rows
+from lineage import root_session, session_tree
 
 
 def sqlite_transcript(path, sid, sink):
@@ -30,14 +30,18 @@ def sqlite_transcript(path, sid, sink):
             emit("message", message)
 
 
-def export(root, item, cli, sink):
-    logs = root / "trace" / item / "log"
-    sessions = {r["session"] for r in rows(logs / "status.jsonl") if r.get("session")}
-    if len(sessions) != 1:
-        raise ValueError("expected a single native session")
-    sid = sessions.pop()
+def export(root, item, cli, sink, *, list_sessions=False, session=None):
+    sid = root_session(root / "trace" / item)
     home = root / "workspace" / item
-    path = home / native_session(cli, home, sid)["path"]
+    tree = {node["id"]: node for node in session_tree(cli, home, sid)}
+    if list_sessions:
+        for node in tree.values():
+            sink.write((json.dumps(node) + "\n").encode())
+        return
+    sid = session or sid
+    if sid not in tree:
+        raise ValueError("session is outside this root task")
+    path = home / tree[sid]["path"]
     if cli == "opencode":
         sqlite_transcript(path, sid, sink)
     elif cli == "dsh":
@@ -54,5 +58,9 @@ if __name__ == "__main__":
     parser.add_argument("run", type=ident)
     parser.add_argument("cli", choices=DRIVERS)
     parser.add_argument("item", type=ident)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--sessions", action="store_true", help="list the root and all descendant sessions")
+    mode.add_argument("--session", help="read the named native session within that tree")
     args = parser.parse_args()
-    export(DATA / "harnesses" / args.run / args.cli / MODEL, args.item, args.cli, sys.stdout.buffer)
+    export(DATA / "harnesses" / args.run / args.cli / MODEL, args.item, args.cli, sys.stdout.buffer,
+           list_sessions=args.sessions, session=args.session)

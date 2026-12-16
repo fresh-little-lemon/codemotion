@@ -13,6 +13,7 @@ import sys
 from run import DATA, HERE, MODEL, ident
 from archive import Bodies, relative
 from delivery import check_video
+from lineage import session_tree
 
 sys.path.append(str(HERE.parents[1] / "env/v8c/libs"))
 
@@ -28,7 +29,7 @@ def require(value, message):
         raise ValueError(message)
 
 
-def native_session(cli, home, sid):
+def native_session(cli, home, sid, *, path_hint=None, parent=None, children=None):
     if cli == "opencode":
         path = home / ".local/share/opencode/opencode.db"
         with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as db:
@@ -36,9 +37,19 @@ def native_session(cli, home, sid):
             n = db.execute("SELECT count(*) FROM message WHERE session_id=?", (sid,)).fetchone()[0]
             parts = db.execute("SELECT count(*) FROM part WHERE session_id=?", (sid,)).fetchone()[0]
             require(n and parts, "no OpenCode message parts")
+            if children is not None:
+                refs = db.execute("""SELECT json_extract(data,'$.state.metadata.sessionId')
+                                     FROM part WHERE session_id=? AND json_extract(data,'$.tool')='task'""",
+                                  (sid,))
+                for (child,) in refs:
+                    if child:
+                        require(child in children, f"missing OpenCode child {child}")
             return dict(path=str(path.relative_to(home)), messages=n, parts=parts)
     if cli == "codex":
-        [path] = (home / ".codex/sessions").glob(f"**/rollout-*-{sid}.jsonl")
+        if path_hint:
+            path = home / path_hint
+        else:
+            [path] = (home / ".codex/sessions").glob(f"**/rollout-*-{sid}.jsonl")
         records = rows(path)
         first = next(records)
         require(first["type"] == "session_meta" and first["payload"]["id"] == sid, "Codex session mismatch")
@@ -46,7 +57,10 @@ def native_session(cli, home, sid):
         require(counts["response_item"], "missing Codex response items")
     else:
         import zstandard
-        [path] = (home / ".dsh/sessions").glob(f"*/{sid}/session.v4.jsonl.zstd")
+        if path_hint:
+            path = home / path_hint
+        else:
+            [path] = (home / ".dsh/sessions").glob(f"*/{sid}/session.v4.jsonl.zstd")
         counts = Counter()
         with path.open("rb") as fp, zstandard.ZstdDecompressor().stream_reader(fp) as reader:
             lines = io.TextIOWrapper(reader)
@@ -55,8 +69,12 @@ def native_session(cli, home, sid):
             for i, line in enumerate(lines):
                 row = json.loads(line)
                 require(row["seq"] == i, f"dsh missing seq {i}")
+                if row["type"] == "subagent/catalog" and children is not None:
+                    child = row["data"]["childId"]
+                    require(child in children, f"missing dsh child {child}")
                 counts[row["type"]] += 1
-        require(counts["goal/change"], "no dsh goal event")
+        if not parent:
+            require(counts["goal/change"], "no dsh goal event")
     return dict(path=str(path.relative_to(home)), records=sum(counts.values()) + 1)
 
 
@@ -139,7 +157,14 @@ def check_records(trace, bodies):
     require(len(sessions) == 1, "expected exactly one bound session")
     sid = sessions.pop()
     home = trace.parents[1] / "workspace" / trace.name
-    native = native_session(cli, home, sid)
+    tree = list(session_tree(cli, home, sid))
+    sessions = []
+    for node in tree:
+        child_ids = {child["id"] for child in tree if child["parent"] == node["id"]}
+        details = native_session(cli, home, node["id"], path_hint=node["path"], parent=node["parent"],
+                                 children=child_ids)
+        sessions.append({**node, **details})
+    native = sessions[0]
     observed = inspect_events(cli, logs / (cli + ".stream.jsonl"), sid)
     wire = trace / (trace.name + ".jsonl")
     journal = list(rows(Path(str(wire) + ".journal.jsonl")))
@@ -194,7 +219,7 @@ def check_records(trace, bodies):
                    if r["event"] in {"codex_goal", "dsh_goal"}]
     return dict(cli=cli, item=trace.name, mode=mode, result=status[-1]["event"],
                 goal_mode=meta["goal_mode"], native_goal_state=goal_states[-1] if goal_states else None,
-                session_id=sid, native=native, **observed, calls=len(calls), routes=routes,
+                session_id=sid, native=native, descendants=sessions[1:], **observed, calls=len(calls), routes=routes,
                 statuses=statuses, local_files_requests=len(native_ids) if cli == "dsh" else 0,
                 incomplete_responses=incomplete, terminal_before_disconnect=terminal_before_disconnect,
                 skill_advertised=skill)

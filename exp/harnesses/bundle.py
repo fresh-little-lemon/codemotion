@@ -83,7 +83,7 @@ def stage(source, cli, temporary):
     traces = sorted((root / "trace").iterdir())
     for trace in traces:
         state = list(rows(trace / "log/status.jsonl"))[-1]
-        if state["event"] not in {"delivered", "failed", "expected_rejection"}:
+        if state["event"] not in {"delivered", "failed", "expected_rejection", "fixture_ok"}:
             raise ValueError(f"unfinished task {trace.name}")
     output = temporary / "payload"
     output.mkdir()

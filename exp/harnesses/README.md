@@ -81,6 +81,25 @@ python3 -B ../v8c/wire.py restore "$db" "$base/batch-demo/restore-dsh"
 - 加 `--video` 用原镜像断网挂载只读原片和成片，按当前发布标准重新检查时长、实际解码帧数、画面和可解码性，另报分辨率和有理数帧率。
 - `python3 -B transcript.py probe01 opencode v8d_9b18ac5c02991f5575fd | wc -l` 可在 H4 直接读取指定会话。Codex 原样输出 JSONL，dsh 解压全部事件，OpenCode 以会话行开头，逐条输出原消息和所属的全部 part。原始数据库或回放文件保留不变。
 
+## 定位子会话
+
+`transcript.py` 默认读取根会话。加 `--sessions` 按父子关系逐层列出 ID、直接父 ID、深度和路径。加 `--session` 只读取指定后代，拒绝其他任务的会话。查询不需要模型或 Docker。
+
+```bash
+item=v8d_9b18ac5c02991f5575fd
+python3 -B transcript.py children01 codex "$item" --sessions
+python3 -B transcript.py children01 codex "$item" --session 01a280a6-7a35-7332-8a47-c2080ec01abc | wc -l
+python3 -B verify.py restored-children01
+```
+
+| 客户端 | 直接父子关系 | 记录位置 |
+|---|---|---|
+| Codex | `payload.source.subagent.thread_spawn.parent_thread_id`，另核对 `state_5.sqlite.thread_spawn_edges` | 按 `payload.id` 区分独立 rollout，根与后代的 `payload.session_id` 可能相同 |
+| OpenCode | `session.parent_id`，核对 task 工具的 `state.metadata.sessionId` | 同一 SQLite 文件，按各自的 `session.id` 读取 message 和 part |
+| dsh | 子会话头 `parentSession`，核对父会话 `subagent/catalog.childId` | 每条会话独立保存 `session.v4.jsonl.zstd` |
+
+H4 的 `children01` 由 `test_children.py` 用本地固定 SSE 驱动原生工具，每种客户端产生一个根会话和一个子会话。三份归档恢复到 `restored-children01`，六条会话的导出内容逐字节匹配。Codex 分别 33、14 条记录，dsh 分别 47、20 条，OpenCode 分别 3、2 条消息（另有头行）。测试覆盖一层实际子会话和递归查找逻辑，未调用模型。
+
 ## 完整归档与恢复
 
 任务全部结束后可用 `bundle.py` 为每种客户端生成独立的 `.tar.zst` 和同名 JSON 报告。只在 H4 操作，不调用模型。原批次保持原样。归档包含客户端目录及对应的顶层启动日志，保留目标、工作区、原生会话、场景依赖、视频、控制流和抓包。原片仍按清单从数据集挂载，镜像内的技能及工具留在对应镜像，归档保留符号链接目标。
@@ -117,6 +136,8 @@ python3 -B verify.py restored-scene01 --video
 直接使用未渲染的模板会多出不可用的 `update_plan` 说明，`catalog01` 因此被弃用。`catalog07` 和 `catalog09` 在无外网容器内各对比 11 对请求，原生工具定义、开发者指令正文、用户输入和帧图相同。实际执行了读取技能、修改文件、查看源片首帧、读写目标、自动压缩、恢复同一线程和再次完成目标。原始配置事件为 249,036，启用原生目录后为 262,144。`catalog08` 验证新默认配置能自动压缩并带上摘要继续。
 
 原镜像登录 shell 重置 PATH，`scene01` 有一次 `apply_patch: command not found`，后续通过非登录 shell 更新成功。新镜像把同一原生 helper 链接到 `/usr/local/bin/apply_patch`。`catalog09` 使用登录 shell 验证。以上目录对照都使用本地 SSE 响应，不占用实际推理。
+
+正式镜像 `ad0e24dd` 的真实首帧探测 `probe03` 于北京时间 2026-12-17 04:56:31 完成，原生事件确认有效窗口 262,144，目标 `complete`，7 次请求均正常结束。结果识别了 video-scene 路由、239 帧、试管和紫色手套。
 
 ## 不采用长时间暂停转发
 
