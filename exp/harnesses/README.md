@@ -180,6 +180,8 @@ python3 -B verify.py restored-scene01 --video
 
 H4 实际切换的单独记录见 `harnesses/client-switch-466.json`。北京时间 2026-12-17 06:28:27.127，`scene01` 中 Codex 第 466 个请求正常收尾。第 467 个请求在 06:28:29.198 开始，发送给网关的正文 42,648,202 字节，首个模型事件前收到 8 个心跳，06:30:45.932 以 `response.completed` 结束。第 468 个及后续请求沿用同一线程。06:37:51 留存快照时，前 478 个已结束交换全部为 200，无传输中断和原生重试通知。
 
+第二次切换记录见 `harnesses/client-switch-534.json`。北京时间 07:24:04.315 第 534 个请求收尾，第 535 个于 07:24:05.607 开始，正文 23,065,726 字节，首事件前收到 8 个心跳，07:26:38.323 正常结束，第 536 个也成功。可用 `python3 -B switch_report.py --run scene01 --item v8d_9b18ac5c02991f5575fd --boundary 534` 在原始或已压缩轨迹中重查，输出时间使用 UTC。
+
 在 `harnesses/gateway01-<后缀>/codex/deepseek-v4.1-flash/trace/<id>/log/gateway-result.json` 读取 UUID、各请求心跳、重试字段、增量去向和实际命令次数。以下命令只回读已有结果。
 
 ```bash
