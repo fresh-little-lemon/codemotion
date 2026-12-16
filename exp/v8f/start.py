@@ -1,5 +1,6 @@
 """Run the native v8c harness at full concurrency. Limit retention only for this batch."""
 import argparse
+from dataclasses import replace
 import fcntl
 import json
 import os
@@ -60,6 +61,28 @@ def watch(keep):
             time.sleep(5)
 
 
+def paired_gateways(rows, plan):
+    """Route only new captures, preserving active containers and their endpoints."""
+    from whitebox_orchestrator import cli
+    from whitebox_orchestrator.containers import BatchContainers
+    assignment = {row["id"]:18114+i%2 for i,row in enumerate(rows)}
+    if not plan:
+        for port in (18114,18115):
+            with urllib.request.urlopen(f"http://172.17.0.1:{port}/docs",timeout=5) as response:
+                assert response.status == 200
+
+    class Paired(BatchContainers):
+        def launch(self, settings, model, layout, item, continue_session, **kwargs):
+            port = assignment[item["id"]]
+            endpoint = f"http://127.0.0.1:{port}"
+            print("v8f route",item["id"],port,flush=True)
+            return super().launch(settings,replace(model,anthropic_base_url=endpoint),
+                                  layout,item,continue_session,**kwargs)
+
+    cli.BatchContainers = Paired
+    print("new v8f tasks alternating Docker gateway ports 18114 and 18115",flush=True)
+
+
 def launch(keep, plan):
     from whitebox_orchestrator.cli import main
     from whitebox_orchestrator.container_environment import container_environment
@@ -101,6 +124,7 @@ def launch(keep, plan):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=("plan", "run", "watch"))
+    parser.add_argument("--gateway-pair", action="store_true")
     args = parser.parse_args()
     rows = records(manifest)
     validate(rows)
@@ -108,4 +132,6 @@ if __name__ == "__main__":
     if args.action == "watch":
         watch(keep)
     else:
+        if args.gateway_pair:
+            paired_gateways(rows,args.action == "plan")
         launch(keep, args.action == "plan")
