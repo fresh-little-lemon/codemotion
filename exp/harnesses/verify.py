@@ -8,10 +8,11 @@ import io
 import json
 from pathlib import Path
 import sqlite3
-import subprocess
 import sys
 
 from run import DATA, HERE, MODEL, ident
+from archive import Bodies, relative
+from delivery import check_video
 
 sys.path.append(str(HERE.parents[1] / "env/v8c/libs"))
 
@@ -89,6 +90,8 @@ def inspect_events(cli, stream, sid):
         elif params.get("sessionId") == sid:
             inner = params.get("event") or {}
             data = inner.get("data") or {}
+            if inner.get("type") == "request/context":
+                window = data.get("contextWindow", window)
             if inner.get("type") == "tool/call" and "media2threejs" in str(data.get("arguments")):
                 if data["name"] == "skill" or "SKILL.md" in str(data["arguments"]):
                     dsh_tools[data["callId"]] = data["name"]
@@ -100,36 +103,34 @@ def inspect_events(cli, stream, sid):
     return dict(events=total, observed_skill_loads=sorted(methods), effective_context=window)
 
 
-def request_files(trace: Path, key: str):
+def request_files(trace: Path, key: str, bodies):
     base = trace / "native"
     header = json.loads((base / (key + ".json")).read_text())
     for field in ("request_body_file", "request_transfer_body_file"):
-        require((base / header[field]).is_file(), f"{key}: native bytes missing")
-    return base / header["request_body_file"]
+        bodies.size("native/" + header[field])
+    return "native/" + header["request_body_file"]
 
 
 def inspect_video(trace):
-    """Read the delivered stream without giving the inspection container the workspace."""
+    """Repeat the exact gate, including for jobs completed before it shipped."""
     meta = json.loads((trace / "log" / "run.json").read_text())
-    source = meta["item"]
     path = trace.parents[1] / "whitebox" / (trace.name + ".mp4")
-    require(path.is_file(), "no published video")
-    raw = subprocess.check_output([
-        "docker", "run", "--pull", "never", "--rm", "--network", "none", "--cap-drop", "ALL",
-        "-v", f"{path}:/video.mp4:ro", "--entrypoint", "ffprobe", meta["image_id"],
-        "-v", "error", "-select_streams", "v:0", "-show_entries",
-        "stream=width,height,avg_frame_rate,nb_frames,duration", "-of", "json", "/video.mp4",
-    ])
-    stream = json.loads(raw)["streams"][0]
-    if source.get("frames"):
-        stream["frames_match"] = int(stream["nb_frames"]) == int(source["frames"])
-    if source.get("fps"):
-        stream["source_fps"] = source["fps"]
-        stream["fps_match"] = Fraction(stream["avg_frame_rate"]) == Fraction(source["fps"])
+    result = check_video(meta["image_id"], Path(meta["item"]["video"]), path)
+    require(result["ok"], "video gate failed: " + str(result["problems"]))
+    video = result["info"]
+    stream, source = video["video"], video["source"]
+    stream["frames_match"] = stream["frames"] == source["frames"]
+    stream["source_fps"] = source["avg_frame_rate"]
+    stream["fps_match"] = Fraction(stream["avg_frame_rate"]) == Fraction(source["avg_frame_rate"])
     return stream
 
 
 def check(trace):
+    with Bodies(trace) as bodies:
+        return check_records(trace, bodies)
+
+
+def check_records(trace, bodies):
     logs = trace / "log"
     meta = json.loads((logs / "run.json").read_text())
     cli, mode = meta["cli"], meta["mode"]
@@ -152,11 +153,8 @@ def check(trace):
     skill = False
     for r in records:
         for kind in ("request_body", "request_transfer_body", "response_body"):
-            path = Path(r[kind + "_file"])
-            if not path.is_file():
-                # A copied intact trace tree may now have a different absolute prefix.
-                path = trace / Path(*path.parts[-3:])
-            require(path.stat().st_size == r[kind + "_bytes"], f"truncated {path.name}")
+            name = relative(r[kind + "_file"])
+            require(bodies.size(name) == r[kind + "_bytes"], f"truncated {name}")
         statuses[str(r["response_status"])] += 1
         routes[r["request_target"]] += 1
         if not r["response_complete"]:
@@ -165,14 +163,13 @@ def check(trace):
             # prove the model completed before a CLI closed the HTTP connection.
             marker = {"codex": b"event: response.completed", "opencode": b"[DONE]",
                       "dsh": b"event: message_stop"}[cli]
-            terminal_before_disconnect += int(marker in path.read_bytes())
+            terminal_before_disconnect += int(marker in bodies.read(relative(r["response_body_file"])))
         if cli == "codex":
             key = {k.lower(): v for k, v in r["request_headers"]}["x-codemotion-request"]
-            request_files(trace, key)
+            request_files(trace, key, bodies)
             native_ids.add(key)
         if not skill:
-            path = trace / Path(*Path(r["request_body_file"]).parts[-3:])
-            request = json.loads(path.read_bytes())
+            request = json.loads(bodies.read(relative(r["request_body_file"])))
             require(request["model"] == MODEL, "wrong model")
             limit = request.get("max_tokens", request.get("max_output_tokens"))
             require(limit == meta["limits"]["output"], f"unexpected request cap: {limit}")
@@ -184,16 +181,19 @@ def check(trace):
     if local_files.exists():
         for entry in rows(local_files):
             key = entry["id"]
-            require(request_files(trace, key).stat().st_size == entry["request_body_bytes"],
+            require(bodies.size(request_files(trace, key, bodies)) == entry["request_body_bytes"],
                     "truncated Files request")
-            require((local_files.parent / (key + ".response.bin")).stat().st_size == entry["response_body_bytes"],
+            require(bodies.size("native/" + key + ".response.bin") == entry["response_body_bytes"],
                     "truncated Files response")
             native_ids.add(key)
     require({p.stem for p in (trace / "native").glob("*.json")} == native_ids, "orphan native request")
     if mode == "offline":
         require(set(statuses) == {"400"} and status[-1]["event"] in {"failed", "expected_rejection"},
                 "the offline fixture should produce a captured 400")
+    goal_states = [r.get("status") or r.get("reason") for r in status
+                   if r["event"] in {"codex_goal", "dsh_goal"}]
     return dict(cli=cli, item=trace.name, mode=mode, result=status[-1]["event"],
+                goal_mode=meta["goal_mode"], native_goal_state=goal_states[-1] if goal_states else None,
                 session_id=sid, native=native, **observed, calls=len(calls), routes=routes,
                 statuses=statuses, local_files_requests=len(native_ids) if cli == "dsh" else 0,
                 incomplete_responses=incomplete, terminal_before_disconnect=terminal_before_disconnect,

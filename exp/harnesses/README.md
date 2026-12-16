@@ -24,7 +24,34 @@ python3 -Bu run.py codex --run scene-demo --mode whitebox --row 1
 python3 -B verify.py scene-demo --video
 ```
 
-如果失败时已绑定原生会话，给原命令加 `--resume` 恢复。脚本检查同一原片、同一窗口、同一会话，使用原镜像 ID，追加轨迹和报文。新镜像不会替换在途任务的依赖。验证未通过时的继续操作使用同一会话。每个进程独占自己的输出目录，不做批量调度。
+如果失败时已绑定原生会话，给原命令加 `--resume` 恢复。脚本检查同一原片、同一窗口、同一会话，使用原镜像 ID，追加轨迹和报文。新镜像不会替换在途任务的依赖。验证未通过时继续同一会话，保留全部目标正文和本次反馈。Codex 原生目标最长 4,000 字符。超长目标先作为完整用户消息发起一轮，再在同一线程设置引用该消息的目标。
+
+## 可恢复的批次
+
+单条命令默认保留原始报文，批次命令默认无损压缩。每次调度指定一种 `--scaffold codex`、`--scaffold opencode` 或 `--scaffold dsh`，三者可共享批次名，分别保存状态。输入使用 v8d 的完整视频 JSONL，至少提供 `id`、`video`、`duration_s`。任务 ID 在同一清单内必须唯一。`--plan` 遍历全量清单，不启动容器。下例仅使用两条离线测试输入。
+
+```bash
+items=../../data/deepseek-v41-flash-1214/harnesses/batch01/items.jsonl
+python3 -Bu batch.py --scaffold dsh --run batch-demo --items "$items" --mode offline --plan
+python3 -Bu batch.py --scaffold dsh --run batch-demo --items "$items" --mode offline --concurrency 1
+python3 -B batch.py --scaffold dsh --run batch-demo --status
+python3 -Bu batch.py --scaffold dsh --run batch-demo --resume --concurrency 1
+python3 -B verify.py batch-demo
+```
+
+正式任务用 `--mode whitebox` 和新批次名，按分配的资源设置 `--concurrency`。不截断清单，不自行限制原生交互轮数。失败进程按 v8c 默认值最多恢复 5 次，等待依次从 60 秒加倍至最多 900 秒。可用 `--max-resumes` 和 `--retry-delay` 调整。交付检查反馈与进程重启分别处理。
+
+用 SIGTERM 或 SIGINT 让调度器停止派发，在途工作进程独立继续。重启用 `--resume`，调度器通过独占文件锁识别存活任务，并接管完成结果。可再加 `--retry-failed` 单独补跑已用完恢复次数的任务。SQLite 状态在 `batch_state.sqlite3`，调度转移记录在 `batch_log.jsonl`，实际清单、固定镜像和参数在 `meta/manifest.jsonl` 与 `run/config.json`。每个工作进程的日志在 `run/<id>.log`。
+
+`--storage compact` 使用 v8c 的 FastCDC、去重和 zstd 存储，只处理已闭合的请求。每条报文写入后逐字节回读，提交后释放已经入库的原始 bin。压缩失败时保留原文并写入 `trace/<id>/log/storage-errors.log`。保存或迁移时须同时保留 `wire-store/`、`trace/` 和 `workspace/`。数据库也包含 Codex 未加输出上限前的请求体、dsh 本地 Files 请求体和回退响应。`--storage raw` 保留全部原始文件。
+
+```bash
+export PYTHONPATH="$(realpath ../../env/v8c/libs)"
+base=../../data/deepseek-v41-flash-1214/harnesses
+db=$base/batch-demo/dsh/deepseek-v4.1-flash/wire-store/v8d_9b18ac5c02991f5575fd.sqlite
+python3 -B ../v8c/wire.py check "$db"
+python3 -B ../v8c/wire.py restore "$db" "$base/batch-demo/restore-dsh"
+```
 
 ## 原生行为和差异
 
@@ -46,11 +73,11 @@ python3 -B verify.py scene-demo --video
 
 产物根目录为 `../../data/deepseek-v41-flash-1214/harnesses/<批次名>/<客户端>/deepseek-v4.1-flash/`。
 
-- `goal/<id>.txt` 为实际目标，`workspace/<id>` 包含场景、原生会话、输入配置和渲染日志。通过 v8c 时长、解码及空画面检查后，交付视频硬链接到 `whitebox/<id>.mp4`。通过交付检查不代表视觉质量已经达标。
+- `goal/<id>.txt` 为实际目标，`workspace/<id>` 包含场景、原生会话、输入配置和渲染日志。新任务沿用 v8c 生产时长容差 0.25 秒，要求原片与成片的实际解码帧数相同。再通过正常解码和非空画面检查后，硬链接到 `whitebox/<id>.mp4`。交付检查不表示视觉相似度已经达标。
 - `trace/<id>/log` 记录运行配置、镜像 ID、绑定会话 ID、CLI 标准输出、标准错误、控制输入与失败栈。OpenCode 目标作为命令行参数传入，原文见任务文件。
-- `trace/<id>/<id>.jsonl`、同名 `.journal.jsonl` 和 `.wire/` 由 v8c 抓包器写入，保留所有应用层报文和未正常结束的部分。未启用滚动删除或外部压缩。保留完整 `trace` 和 `workspace`，不可只复制 CLI 输出。
+- `trace/<id>/<id>.jsonl`、同名 `.journal.jsonl` 和 `.wire/` 由 v8c 抓包器写入，保留所有应用层报文和未正常结束的部分。关闭滚动删除。
 - `verify.py <批次名>` 在任务停下后读取会话 ID、原生记录、抓包日志和正文，检查会话对应、请求是否有结束记录、正文长度、技能发现和首批请求输出上限。`result` 单独记录成功或失败，`incomplete_responses` 统计未正常结束的响应。
-- 加 `--video` 用原任务的镜像断网运行 ffprobe，仅挂载已发布的 MP4，核对帧数和有理数帧率，另报分辨率和时长。
+- 加 `--video` 用原镜像断网挂载只读原片和成片，按当前发布标准重新检查时长、实际解码帧数、画面和可解码性，另报分辨率和有理数帧率。
 - `python3 -B transcript.py probe01 opencode v8d_9b18ac5c02991f5575fd | wc -l` 可在 H4 直接读取指定会话。Codex 原样输出 JSONL，dsh 解压全部事件，OpenCode 以会话行开头，逐条输出原消息和所属的全部 part。原始数据库或回放文件保留不变。
 
 ## 已验证的故障与差异
@@ -59,13 +86,17 @@ python3 -B verify.py scene-demo --video
 
 - `env01` 三种镜像均用 UID 1001 断网启动，读到同一 1280×720、30000/1001 fps、239 帧的只读原片，WebGL2 的 SwiftShader 可用。非模型请求收到 403。
 - `offline02` 对三种客户端分别注入终止型 HTTP 400，再按原会话 ID 续跑。错误和续跑前后的报文均可读。
+- `goal01` 的 4,566 字符 Codex 目标在首轮和续跑的原始请求中均完整保留，原生会话 ID 不变。
+- `batch01` 三个客户端各处理两条离线任务并读回压缩报文。`batch02` 首个 dsh 进程启动后调度器退出，重启接管后两条任务各执行一次。`batch03` 启动前拒绝重复 ID，另一个单条离线测试中首个工作进程被刻意终止，记录退出码 -9，自动重试成功。`packed01` 从探测副本压缩 24 次交换，用 v8c `check`、`restore` 读取，均无缺口。
+- `delivery01` 使用 OpenCode 实际成片复核，239 帧通过。少一帧但时长仍在容差内的副本，以及帧数相同但时长超差 0.397 秒的副本都被拒绝。
 - `probe01` 三种客户端各完成 8 次真实模型调用，均识别紫色手套和装有黄色液体的试管。Codex 和 dsh 各有 6 次在 SSE 终止事件之后关闭连接，原始记录保留为传输未完成。首轮 dsh 的 Files 尝试被拒，未单独记录 multipart 文件。后续在中继读取最后的 HTTP 分块，并单独存储 Files 回退报文。
 - Codex 配置和服务端为 262,144，客户端事件中的有效窗口为 249,036，即原生预留 5% 后的值。设置的自动压缩阈值 230,144 低于该值。探测没有触发长上下文压缩。
 - OpenCode 原镜像 `08b8dc77` 缺少 ripgrep，原生 skill 工具报错后用 read 加载了正文。更新镜像 `5f8f00a3` 加入 ripgrep 15.0.0。`skill01` 使用本地 SSE 测试服务驱动实际 skill 调用和同会话恢复，原生工具已通过。
+- `probe02` 在更新后的 OpenCode 镜像上经真实模型调用原生 skill 工具并查看首帧，6 次请求全部 HTTP 200，传输完整。技能探测指定固定标题，省去单独的标题生成请求。正式任务保留原生命名行为。
 - `pressure03` 在三种原生 CLI 中用离线 SSE 模拟用量和摘要。Codex、OpenCode 在报告输入 226,048 token 后继续调用工具，报告 231,168 后发起摘要。dsh 的本地估算还需要真实内容，模拟服务逐次发送 80,000 个字符，第 12 个请求为摘要。三者的下次请求均包含唯一的测试摘要标记，测试端随后故意返回 400 结束。该实验只验证原生压缩和接入逻辑，不计入模型实测。
 
 ## 同一原片的完整白模
 
-`scene01` 选 `v8d_9b18ac5c02991f5575fd`。三条任务同用源片和 v8c 工具。模型窗口、输出和压缩阈值分别为 262,144、32,000、230,144。原片完整时长 7.974633 秒，1280×720，共 239 帧，帧率 30000/1001。使用 `python3 -B verify.py scene01 --video` 核对。
+`scene01` 选 `v8d_9b18ac5c02991f5575fd`。三条任务同用源片和 v8c 工具。模型窗口、输出和压缩阈值分别为 262,144、32,000、230,144。原片完整时长 7.974633 秒，1280×720，共 239 帧，帧率 30000/1001。本批在严格发布检查上线前启动，容器的初始时长容差 1 秒。使用 `python3 -B verify.py scene01 --video` 按新标准核对。
 
 - OpenCode 于北京时间 2026-12-17 01:18:21 交付，原镜像 `08b8dc77` 用 read 读取技能。两次预检通过，最终报告 7 个可见实体。帧数、帧率、分辨率和时长都与原片一致。74 次调用全部 HTTP 200，传输均正常结束。SQLite 保留 74 条消息、308 个 part，另有 307 条 CLI 事件。

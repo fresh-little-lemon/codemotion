@@ -97,7 +97,11 @@ def codex(job, objective):
         thread = result["thread"]
         job.bind(thread["id"], thread.get("path"))
         if len(objective) > 4000:
-            objective = "Complete the full whitebox task in /goal.txt. " + objective[-600:]
+            # Native objectives have a 4,000-character ceiling. Keep the entire input
+            # as a normal user message on the same thread, including validation feedback.
+            rpc.call("turn/start", threadId=job.session, input=[{"type": "text", "text": objective}])
+            objective = ("Complete all requirements of the latest user message and /goal.txt, "
+                         "including any corrections required by the delivery check.")
         rpc.call("thread/goal/set", threadId=job.session, objective=objective, status="active")
         while True:
             data = rpc.wait("turn/completed", lambda p: p["threadId"] == job.session)
@@ -137,6 +141,9 @@ def opencode(job, objective):
     cmd = ["opencode", "run", "--format", "json", "--thinking", "--auto"]
     if job.session:
         cmd += ["--session", job.session]
+    elif job.mode in {"probe", "fixture"}:
+        # Keep the skill probe in one inference slot while the other runs continue.
+        cmd += ["--title", "CodeMotion skill probe"]
     error = None
     with Session(job, cmd + [objective]) as session:
         session.child.stdin.close()

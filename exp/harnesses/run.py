@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import fcntl
 import http.server
 import json
 import os
@@ -20,8 +21,10 @@ DATA = HERE.parents[1] / "data" / "deepseek-v41-flash-1214"
 sys.path.extend([str(V8C), str(V8C.parent / "v8d")])
 
 from context_limits import limits
+from archive import recording
 from capture import capture
 from drivers import DRIVERS, ProtocolError
+from delivery import TOLERANCE_S, check_video
 from profiles import GOAL_MODE, HOME, MODEL, PROJECT, SKILL_HOME, configure
 
 ENDPOINT = "http://127.0.0.1:18105"
@@ -74,11 +77,13 @@ class Job:
             raise ValueError("use a whole input clip (including all frames)")
         self.clip = PROJECT + "/input/" + self.id + ".mp4"
         self.image = "codemotion:harness-" + self.cli
-        self.image_id = subprocess.check_output(["docker", "image", "inspect", self.image,
-                                                "--format", "{{.Id}}"], text=True).strip()
+        self.image_id = getattr(args, "image_id", None) or subprocess.check_output(
+            ["docker", "image", "inspect", self.image, "--format", "{{.Id}}"], text=True).strip()
         self.name = "cm-" + self.cli + "-" + args.run + "-" + self.id
         self.run_id = args.run
         self.resume = getattr(args, "resume", False)
+        self.storage = getattr(args, "storage", "raw")
+        self.recheck = False
 
     def note(self, event, **fields):
         record = dict(time=time.time(), event=event, cli=self.cli, item=self.id,
@@ -104,7 +109,7 @@ class Job:
             self.results.mkdir()
         self.env = dict(HOME=HOME, TINI_KILL_PROCESS_GROUP="1", WHITEBOX_REFERENCE_CLIP=self.clip,
                         WHITEBOX_RESULTS_DIR=PROJECT + "/results", WHITEBOX_SCENE_DIR=PROJECT + "/scene",
-                        WHITEBOX_DURATION_TOLERANCE_S="1", WHITEBOX_CPUS="6", FFMPEG_THREADS="6",
+                        WHITEBOX_DURATION_TOLERANCE_S=str(TOLERANCE_S), WHITEBOX_CPUS="6", FFMPEG_THREADS="6",
                         **configure(self.cli, self.ws, self.limits, resume=self.resume))
         for key in ("http_proxy", "https_proxy", "all_proxy", "no_proxy"):
             self.env[key] = self.env[key.upper()] = "127.0.0.1,localhost" if key == "no_proxy" else ""
@@ -115,6 +120,7 @@ class Job:
         skill = HOME + "/" + SKILL_HOME[self.cli] + "/skills/media2threejs/SKILL.md"
         template = (V8C / "goal.txt").read_text().replace("/home/node/.claude/skills/media2threejs/SKILL.md", skill)
         self.objective = template.format(**self.item, results=self.env["WHITEBOX_RESULTS_DIR"], clip=self.clip)
+        self.objective += f"Match the exact frame count of the reference. Maximum duration error: {TOLERANCE_S}s.\n"
         if self.mode == "probe":
             self.objective = (
                 f"Load media2threejs from {skill} using your skill tool if available. "
@@ -125,7 +131,8 @@ class Job:
         self.goal_file.write_text(self.objective)
         meta = dict(item=self.item, image=self.image, image_id=self.image_id, cli=self.cli, mode=self.mode,
                     model=MODEL, limits=vars(self.limits), goal_mode=GOAL_MODE[self.cli], skill=skill,
-                    run=self.run_id, started=time.time())
+                    run=self.run_id, started=time.time(), storage=self.storage, duration_tolerance_s=TOLERANCE_S,
+                    exact_frame_count=True)
         (self.logs / "run.json").write_text(json.dumps(meta, indent=2) + "\n")
         self.note("start", mode=self.mode, image=self.image_id, chars=len(self.objective))
 
@@ -138,11 +145,23 @@ class Job:
         self.image_id = meta["image_id"]
         subprocess.run(["docker", "image", "inspect", "--format", "{{.Id}}", self.image_id],
                        check=True, stdout=subprocess.DEVNULL)
-        last = json.loads((self.logs / "status.jsonl").read_text().splitlines()[-1])
-        if not last["session"] or last["event"] not in {"failed", "expected_rejection"}:
-            raise ValueError("--resume requires a stopped unsuccessful session")
+        if meta.get("storage", "raw") != self.storage:
+            raise ValueError("use the original --storage on resume")
+        history = [json.loads(line) for line in (self.logs / "status.jsonl").read_text().splitlines()]
+        last = history[-1]
+        if last["event"] == "delivered":
+            raise ValueError("session already delivered")
+        if subprocess.check_output(["docker", "ps", "-aq", "--filter", f"name=^/{self.name}$"], text=True).strip():
+            raise ValueError("the prior container still owns this item")
+        stale = self.trace / "model.sock"
+        if stale.is_socket():
+            stale.unlink()
         self.session = last["session"]
-        native_session(self.cli, self.ws, self.session)
+        if self.session:
+            native_session(self.cli, self.ws, self.session)
+        # A parent process might have stopped after the CLI completed and before publication.
+        self.recheck = self.mode == "whitebox" and any(
+            row.get("event") == "native_exit" and row.get("rc") == 0 for row in history[-3:])
 
     def command(self, *args):
         mount = ["-v", f"{self.ws}:{HOME}", "-v", f"{self.video}:{self.clip}:ro",
@@ -162,34 +181,34 @@ class Job:
             ok = path.is_file() and str(self.item["frames"]) in path.read_text()
             return dict(ok=ok, problems=[] if ok else ["missing evidence.txt or incorrect frame count"])
         video = self.results / "whitebox.mp4"
-        if not video.is_file() or video.is_symlink():
-            return dict(ok=False, problems=["Deliver the rendered regular file results/whitebox.mp4."])
-        run = subprocess.run(self.command("python3", "-m", "whitebox_runtime.deliverable_validation",
-                                         PROJECT + "/results/whitebox.mp4"), capture_output=True, text=True)
-        if run.returncode not in {0, 1} or not run.stdout.strip():
-            raise RuntimeError("video validation failed: " + run.stderr[-1000:])
-        result = json.loads(run.stdout)
+        result = check_video(self.image_id, self.video, video)
         if result["ok"]:
             output = self.root / "whitebox" / (self.id + ".mp4")
             output.parent.mkdir(exist_ok=True)
-            os.link(video, output)
+            if not output.exists() or not output.samefile(video):
+                os.link(video, output)
         return result
 
     def run(self):
         self.prepare()
-        with offline() if self.mode == "offline" else contextlib.nullcontext(ENDPOINT) as endpoint:
+        with recording(self.trace, self.storage == "compact"), (
+            offline() if self.mode == "offline" else contextlib.nullcontext(ENDPOINT)
+        ) as endpoint:
             with capture(self.cli, self.trace_file, endpoint, self.limits.output) as self.sock:
                 objective = self.objective
                 while True:
-                    DRIVERS[self.cli](self, objective)
+                    if self.recheck:
+                        self.recheck = False
+                    else:
+                        DRIVERS[self.cli](self, objective)
                     if self.mode == "offline":
                         raise RuntimeError("the offline upstream is expected to reject requests")
                     validation = self.validate()
                     self.note("validation", **validation)
                     if validation["ok"]:
                         return
-                    objective = ("Continue the same goal from /goal.txt. Fix the failed delivery check and verify again. "
-                                 + " ".join(validation["problems"]))
+                    objective = self.objective + "\nFix the failed delivery check and verify again. " + " ".join(
+                        validation["problems"])
 
 
 def main():
@@ -200,11 +219,26 @@ def main():
     parser.add_argument("--items", type=Path, default=DATA / "v8d/h4/items.jsonl")
     parser.add_argument("--row", type=int, default=1, help="one-based row in the H4 manifest")
     parser.add_argument("--context", type=int, default=262144)
+    parser.add_argument("--storage", choices=["raw", "compact"], default="raw")
+    parser.add_argument("--lock-fd", type=int, help=argparse.SUPPRESS)
+    parser.add_argument("--image-id", help=argparse.SUPPRESS)
     parser.add_argument("--resume", action="store_true", help="adopt the exact failed native session")
     args = parser.parse_args()
     with args.items.open() as fp:
         item = json.loads(next(line for i, line in enumerate(fp, 1) if i == args.row))
     job = Job(args, item)
+    lock_dir = job.root / "run" / "locks"
+    lock_dir.mkdir(parents=True, exist_ok=True)
+    lock = (lock_dir / job.id).open("a") if args.lock_fd is None else os.fdopen(args.lock_fd, "a")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        parser.error("item is already running")
+    with lock:
+        execute(job, args, parser)
+
+
+def execute(job, args, parser):
     if args.resume:
         job.restore()
     elif job.ws.exists() or job.logs.exists():
