@@ -26,6 +26,8 @@ def native_refs(trace, key, upload=None):
     meta = json.loads((trace / "native" / (key + ".json")).read_text())
     for field in ("request_body_file", "request_transfer_body_file"):
         name = meta[field]
+        if field == "request_transfer_body_file" and name == meta["request_body_file"]:
+            continue
         if name not in {key + ".request.bin", key + ".transfer.bin"}:
             raise ValueError("unexpected native body")
         size = upload.get("request_body_bytes") if upload and field == "request_body_file" else None
