@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+from fractions import Fraction
 import io
 import json
 from pathlib import Path
 import sqlite3
+import subprocess
 import sys
 
 from run import DATA, HERE, MODEL, ident
@@ -106,6 +108,27 @@ def request_files(trace: Path, key: str):
     return base / header["request_body_file"]
 
 
+def inspect_video(trace):
+    """Read the delivered stream without giving the inspection container the workspace."""
+    meta = json.loads((trace / "log" / "run.json").read_text())
+    source = meta["item"]
+    path = trace.parents[1] / "whitebox" / (trace.name + ".mp4")
+    require(path.is_file(), "no published video")
+    raw = subprocess.check_output([
+        "docker", "run", "--pull", "never", "--rm", "--network", "none", "--cap-drop", "ALL",
+        "-v", f"{path}:/video.mp4:ro", "--entrypoint", "ffprobe", meta["image_id"],
+        "-v", "error", "-select_streams", "v:0", "-show_entries",
+        "stream=width,height,avg_frame_rate,nb_frames,duration", "-of", "json", "/video.mp4",
+    ])
+    stream = json.loads(raw)["streams"][0]
+    if source.get("frames"):
+        stream["frames_match"] = int(stream["nb_frames"]) == int(source["frames"])
+    if source.get("fps"):
+        stream["source_fps"] = source["fps"]
+        stream["fps_match"] = Fraction(stream["avg_frame_rate"]) == Fraction(source["fps"])
+    return stream
+
+
 def check(trace):
     logs = trace / "log"
     meta = json.loads((logs / "run.json").read_text())
@@ -180,6 +203,7 @@ def check(trace):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run", type=ident)
+    parser.add_argument("--video", action="store_true", help="also compare published videos with source frames/fps")
     args = parser.parse_args()
     root = DATA / "harnesses" / args.run
     traces = sorted(root.glob("*/*/trace/*"))
@@ -189,6 +213,8 @@ def main():
     for trace in traces:
         try:
             report = check(trace)
+            if args.video and report["mode"] == "whitebox" and report["result"] == "delivered":
+                report["video"] = inspect_video(trace)
         except Exception as err:
             failed = True
             print(str(trace), str(err), file=sys.stderr)

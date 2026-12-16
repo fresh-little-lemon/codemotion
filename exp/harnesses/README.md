@@ -21,7 +21,7 @@ python3 -Bu test_opencode.py --run skill-demo
 ```bash
 python3 -Bu run.py codex --run probe-demo --mode probe --row 1
 python3 -Bu run.py codex --run scene-demo --mode whitebox --row 1
-python3 -B verify.py scene-demo
+python3 -B verify.py scene-demo --video
 ```
 
 如果失败时已绑定原生会话，给原命令加 `--resume` 恢复。脚本检查同一原片、同一窗口、同一会话，使用原镜像 ID，追加轨迹和报文。新镜像不会替换在途任务的依赖。验证未通过时的继续操作使用同一会话。每个进程独占自己的输出目录，不做批量调度。
@@ -50,6 +50,7 @@ python3 -B verify.py scene-demo
 - `trace/<id>/log` 记录运行配置、镜像 ID、绑定会话 ID、CLI 标准输出、标准错误、控制输入与失败栈。OpenCode 目标作为命令行参数传入，原文见任务文件。
 - `trace/<id>/<id>.jsonl`、同名 `.journal.jsonl` 和 `.wire/` 由 v8c 抓包器写入，保留所有应用层报文和未正常结束的部分。未启用滚动删除或外部压缩。保留完整 `trace` 和 `workspace`，不可只复制 CLI 输出。
 - `verify.py <批次名>` 在任务停下后读取会话 ID、原生记录、抓包日志和正文，检查会话对应、请求是否有结束记录、正文长度、技能发现和首批请求输出上限。`result` 单独记录成功或失败，`incomplete_responses` 统计未正常结束的响应。
+- 加 `--video` 用原任务的镜像断网运行 ffprobe，仅挂载已发布的 MP4，核对帧数和有理数帧率，另报分辨率和时长。
 - `python3 -B transcript.py probe01 opencode v8d_9b18ac5c02991f5575fd | wc -l` 可在 H4 直接读取指定会话。Codex 原样输出 JSONL，dsh 解压全部事件，OpenCode 以会话行开头，逐条输出原消息和所属的全部 part。原始数据库或回放文件保留不变。
 
 ## 已验证的故障与差异
@@ -62,3 +63,9 @@ python3 -B verify.py scene-demo
 - Codex 配置和服务端为 262,144，客户端事件中的有效窗口为 249,036，即原生预留 5% 后的值。设置的自动压缩阈值 230,144 低于该值。探测没有触发长上下文压缩。
 - OpenCode 原镜像 `08b8dc77` 缺少 ripgrep，原生 skill 工具报错后用 read 加载了正文。更新镜像 `5f8f00a3` 加入 ripgrep 15.0.0。`skill01` 使用本地 SSE 测试服务驱动实际 skill 调用和同会话恢复，原生工具已通过。
 - `pressure03` 在三种原生 CLI 中用离线 SSE 模拟用量和摘要。Codex、OpenCode 在报告输入 226,048 token 后继续调用工具，报告 231,168 后发起摘要。dsh 的本地估算还需要真实内容，模拟服务逐次发送 80,000 个字符，第 12 个请求为摘要。三者的下次请求均包含唯一的测试摘要标记，测试端随后故意返回 400 结束。该实验只验证原生压缩和接入逻辑，不计入模型实测。
+
+## 同一原片的完整白模
+
+`scene01` 选 `v8d_9b18ac5c02991f5575fd`。三条任务同用源片和 v8c 工具。模型窗口、输出和压缩阈值分别为 262,144、32,000、230,144。原片完整时长 7.974633 秒，1280×720，共 239 帧，帧率 30000/1001。使用 `python3 -B verify.py scene01 --video` 核对。
+
+- OpenCode 于北京时间 2026-12-17 01:18:21 交付，原镜像 `08b8dc77` 用 read 读取技能。两次预检通过，最终报告 7 个可见实体。帧数、帧率、分辨率和时长都与原片一致。74 次调用全部 HTTP 200，传输均正常结束。SQLite 保留 74 条消息、308 个 part，另有 307 条 CLI 事件。
