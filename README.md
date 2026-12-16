@@ -14,9 +14,9 @@
 
 - 本机只保存源码、轻量配置、脚本和文档，不下载数据、运行产物、模型或镜像包。
 - H4/H5 服务器项目目录：`/data/data1/lwm_workspace/gsy/codemotion/`。
-- 服务器代码：`exp/<run_id>/`；产物：`data/deepseek-v41-flash-1214/<run_id>/`。
-- 服务器环境包：`env/`；有修改的环境放 `env/<run_id>/`。
-- 公共管线：`/data/data1/lwm_workspace/public/whitebox-pipeline-v7z-20261211/`。
+- 可复用实现位于 `src/codemotion/`。实验使用 `exp/<run_id>/`，产物位于 `data/deepseek-v41-flash-1214/<run_id>/`。调度器按客户端和模型分目录。输入视频以清单引用。
+- 训练输出保存在 `output/<数据批次>/<Swift版本>/`。公共镜像包放入 `env/`，有修改的环境和构建记录放入 `env/<run_id>/`。相同镜像只保存一份。
+- 公共管线 `/data/data1/lwm_workspace/public/whitebox-pipeline-v7z-20261211/` 仅供参考。这里的工作流在 CodeMotion 内独立维护。DeepInfer 服务的 socket 和常驻状态位于 `public/env/deepinfer-runtime/{h4,h5}/`。
 
 后续通过 GitHub 同步本机、H4 和 H5 的代码。数据与产物不通过 Git 或本机中转；Git 忽略规则不阻止其他复制工具，传输时也必须只选代码文件。
 
