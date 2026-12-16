@@ -58,9 +58,14 @@ class Messages(BaseHTTPRequestHandler):
 def probe():
     with ThreadingHTTPServer(("127.0.0.1", 0), Messages) as srv:
         Thread(target=srv.serve_forever, daemon=True).start()
-        for window in [128000, 131072, 256000, 262144, 262145, 524288, 1000000, 1048576]:
+        cases = [
+            (n, 32000)
+            for n in (120000, 128000, 131072, 256000, 262144, 524288, 1000000, 1000001, 1048576)
+        ]
+        cases.extend([(262144, 64000), (1000000, 64000)])
+        for window, medium in cases:
             with tempfile.TemporaryDirectory() as tmp:
-                plan = limits(window)
+                plan = limits(window, medium)
                 env = dict(
                     os.environ,
                     HOME=tmp,

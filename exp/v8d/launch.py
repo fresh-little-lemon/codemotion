@@ -23,6 +23,13 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("action", choices=["plan", "watch", "run", "drained"])
     p.add_argument("--context-window", type=int, default=262144)
+    p.add_argument(
+        "--medium-output",
+        type=int,
+        choices=(32000, 64000),
+        default=32000,
+        help="Output budget for 131072 < context <= 1000000",
+    )
     a = p.parse_args()
     os.environ["PYTHONPATH"] = str(root / "env/v8c/libs")
     state = Path.home() / ".local/state/codemotion"
@@ -73,7 +80,7 @@ def main():
     from whitebox_orchestrator.settings import ModelSettings, RunSettings
     from whitebox_orchestrator.task_state import _local_database
 
-    budget = limits(a.context_window)
+    budget = limits(a.context_window, a.medium_output)
     cfg = json.loads((runner / (host + ".json")).read_text())
     model = json.loads((runner / "model.json").read_text())
     budget.apply(model, cfg)

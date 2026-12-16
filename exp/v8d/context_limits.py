@@ -20,11 +20,18 @@ class Limits:
             env.pop(key, None)
 
 
-def limits(context):
-    if context in (128000, 131072):
-        return Limits(context, 100000, context - 100000)
-    output = 128000 if context > 262144 else 32000
+def limits(context, medium_output=32000):
+    if context <= 100000:
+        raise ValueError("Claude Code needs 100000 tokens for compact and positive room for output")
+    if medium_output not in (32000, 64000):
+        raise ValueError("Select 32000 or 64000 for medium contexts")
+    if context <= 131072:
+        output = context - 100000
+    elif context <= 1000000:
+        output = medium_output
+    else:
+        output = 128000
     compact = context - output
     if compact < 100000:
-        raise ValueError("Claude Code auto-compact <100000 needs an explicit profile")
+        raise ValueError(f"{context} - {output} = {compact} is below the Claude Code minimum of 100000")
     return Limits(context, compact, output)
