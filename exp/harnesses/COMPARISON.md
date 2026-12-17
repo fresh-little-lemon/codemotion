@@ -1,41 +1,46 @@
 # 同片对照
 
-`compare.py` 从完整交付的任务中提取原片和视频。输入路径与帧数取自实际运行记录。每个输入必须正常完成，同一原片、同一段时间、同一帧数和同一帧率。脚本仅读源文件，使用断网容器在服务器编码静音对照，并重新解码核对总帧数、时长、频率与画幅。对照文件单独存放在相应批次的 `comparison/` 目录。
+`compare.py` 默认从 `opencode-v2/` 读取 OpenCode 2.5.1。若同批次没有这个目录，会查找分开采集的同名 `v2<批次>/opencode-v2/`，例如 `scene02` 对应 `v2scene02`。也可用 `--v2-run` 指定单独批次。缺少 v2 结果时明确报错。只有 `--legacy-view` 会读取历史 OpenCode 1.x 视频。不会启动旧客户端。
 
-## 拍摄试管的 239 帧原片
+输入来自同一条完整原片和对应的已交付任务。编码前核对视频路径、帧数、帧率与时长，编码后重新解码并核对输出画幅和时序。只在服务器的断网容器中生成静音对照。每个单元格以原片画幅等比适配，不覆盖已生成的视频。`--plan` 在任务完成前可查看选中的路径、标签和仍缺少的成片，不会编码。
 
-`scene01` 采用 v8d 的第 1 条视频，1280 × 720，帧率 30000/1001，时长 7.974633 秒。首轮 Codex 和 OpenCode 沿用实验开始时的镜像，分别为 `33e4018d` 与 `08b8dc77`。dsh 为 `58430003`。原生会话、HTTP 报文和工作区可以独立查阅。
+## 第 245 行的当前对照
+
+在 H4 的 `/data/data1/lwm_workspace/gsy/codemotion/exp/harnesses` 运行。`scene02` 使用 v8d 第 245 条原片，1006×720，25 fps，143 帧，5.72 秒。Codex 与 dsh 在 `scene02`，OpenCode 2.5.1 独立保存在 `v2scene02`。Claude Code 则来自已完成的 v8d 任务。
 
 ```bash
-cd /data/data1/lwm_workspace/gsy/codemotion/exp/harnesses
-python3 -B verify.py scene01 --video
-python3 -B compare.py scene01 v8d_9b18ac5c02991f5575fd
+item=v8d_5df07784548d40a638e7
+python3 -B compare.py scene02 "$item" --plan
+python3 -B compare.py scene02 "$item"
+python3 -B compare.py scene02 "$item" --claude-run v8d --host h4
 ```
+
+默认四屏文件名为 `comparison/<id>-v2.mp4`。
 
 | 左 | 右 |
-| --- | --- |
+|---|---|
 | 原片 | Codex |
-| OpenCode | dsh |
+| OpenCode 2 | dsh |
 
-## 同时对比 Claude Code
-
-`scene02` 采用 v8d 的第 245 条视频，1006 × 720，25 帧/秒，时长 5.72 秒。原来的 Claude Code 已交付 143 帧成片。其余三路使用[分发版本](IMAGES.md)，各自新建原生会话并开启报文压缩。共用原片，角色之间不共享工作区、生成场景或回复。
-
-```bash
-cd /data/data1/lwm_workspace/gsy/codemotion/exp/harnesses
-python3 -B verify.py scene02 --video
-python3 -B compare.py scene02 v8d_5df07784548d40a638e7 --claude-run v8d --host h4
-```
+加 `--claude-run v8d` 时文件名为 `comparison/<id>-v2-with-claude.mp4`，中间两格显示同一参考帧。
 
 | 左 | 中 | 右 |
-| --- | --- | --- |
+|---|---|---|
 | Claude Code | 原片 | Codex |
-| OpenCode | 原片 | dsh |
+| OpenCode 2 | 原片 | dsh |
 
-加入 OpenCode 2 的原生目标任务时，使用下列命令。上排从左到右为 Claude Code、原片、Codex，下排为 OpenCode 1、OpenCode 2、dsh。
+## 读取早期结果
+
+`scene01` 使用 v8d 第 1 条试管原片，1280×720，帧率 30000/1001，239 帧，7.974633 秒。该批只有历史 OpenCode 1.x 结果。使用下列命令查看，文件以 `-legacy.mp4` 或 `-legacy-with-claude.mp4` 结尾。
 
 ```bash
-python3 -B compare.py scene02 v8d_5df07784548d40a638e7 --claude-run v8d --host h4 --v2-run v2scene02
+python3 -B compare.py scene01 v8d_9b18ac5c02991f5575fd --legacy-view
 ```
 
-Claude Code 的基准成片来自 v8d，其他结果使用更新的引擎和不同原生客户端。该对照用来检查操作、外观和触点复现，客户端性能评测需另外控制在线负载与请求时段。
+若需要同时查看第 245 行两种 OpenCode 的历史对照，显式组合 `--legacy-view`、`--v2-run`、`--claude-run`。输出 `comparison/<id>-all.mp4`，上排为 Claude Code、原片、Codex，下排为 OpenCode 1、OpenCode 2、dsh。
+
+```bash
+python3 -B compare.py scene02 v8d_5df07784548d40a638e7 --legacy-view --v2-run v2scene02 --claude-run v8d --host h4
+```
+
+H4 的 `harnesses/comparison-check01/verify.log` 保存路径选择和 4 种版式的合成输入测试。真实成片须等各条任务都交付后再生成。不同客户端和 Claude Code 运行时的网关、引擎和负载有差异，画面对照用于核对动作、外观与接触点，不能直接当作吞吐基准。
