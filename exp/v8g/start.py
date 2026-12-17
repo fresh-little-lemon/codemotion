@@ -45,10 +45,10 @@ def ready():
         )
     )
     if (
-        cmd[cmd.index("--max-model-len") + 1] != "262144"
+        int(cmd[cmd.index("--max-model-len") + 1]) < 262144
         or cmd[cmd.index("--hicache-size-gb") + 1] != "128"
     ):
-        raise ValueError("Expected 262144 context tokens and 128 GiB HiCache per rank")
+        raise ValueError("Expected at least 262144 context tokens and 128 GiB HiCache per rank")
     tag = subprocess.check_output(["docker", "image", "inspect", "-f", "{{.Id}}", image], text=True)
     print("H4 eight ranks ready, gateway pair", PORTS, "agent image", tag.strip(), flush=True)
 
