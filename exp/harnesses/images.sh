@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Keep a single archive for all three clients, sharing identical image layers.
+# Keep a single archive for all client versions, sharing identical image layers.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd -P)
 root=$(cd "$here/../.." && pwd -P)
-images=(codemotion:harness-codex codemotion:harness-opencode codemotion:harness-dsh)
+images=(codemotion:harness-codex codemotion:harness-opencode codemotion:harness-dsh codemotion:harness-opencode-v2)
 action=${1:-}
 name=${2:-}
 if [[ ! $name =~ ^[[:alnum:]][[:alnum:]_.-]*$ ]]; then
@@ -28,16 +28,18 @@ case $action in
         ;;
     inspect)
         cat "$directory/images.txt"
+        mapfile -t recorded < <(cut -d " " -f 1 "$directory/images.txt")
         zstd -dc -- "$archive" | tar -xOf - manifest.json | python3 -c '
 import json, sys
 rows=json.load(sys.stdin)
 tags=sorted(name for row in rows for name in (row.get("RepoTags") or []))
 if tags!=sorted(sys.argv[1:]):
     raise SystemExit("Unexpected archive tags: "+str(tags))
-print("archive tags",tags,"unique layers",len({p for row in rows for p in row["Layers"]}))' "${images[@]}"
+print("archive tags",tags,"unique layers",len({p for row in rows for p in row["Layers"]}))' "${recorded[@]}"
         ;;
     load)
         while read -r t id; do
+            [[ "$t" =~ ^codemotion:harness-(codex|opencode|dsh|opencode-v2)$ && "$id" =~ ^sha256:[0-9a-f]{64}$ ]]
             current=$(docker image inspect --format '{{.Id}}' "$t" 2>/dev/null || true)
             if [[ -n "$current" && "$current" != "$id" ]]; then
                 echo "existing $t points to a different image, preserve its version before loading" >&2
