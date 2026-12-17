@@ -27,10 +27,11 @@ def select_runs(folder, item, *, v2_run=None, legacy_view=False):
     return selected
 
 
-def read_sources(folder, item, *, v2_run=None, legacy_view=False, plan=False):
+def read_sources(folder, item, *, v2_run=None, legacy_view=False, plan=False, codex_pair=False):
     streams = []
     origin = None
-    sources = select_runs(folder, item, v2_run=v2_run, legacy_view=legacy_view)
+    sources = ([(folder, "codex")] if codex_pair
+               else select_runs(folder, item, v2_run=v2_run, legacy_view=legacy_view))
     for directory, cli in sources:
         root = directory / cli / MODEL
         logs = root / "trace" / item / "log"
@@ -136,6 +137,9 @@ def layout(files):
         "dsh": "dsh", "claude": "Claude Code", "opencode-v2": "OpenCode 2",
     }
     labels = {name: i for i, (name, _) in enumerate(files)}
+    if list(labels) == ["original", "codex"]:
+        captions = ["Reference", "Codex"]
+        return captions, captions, ["[v0][v1]hstack=inputs=2[out]"], "-codex.mp4"
     include_claude = "claude" in labels
     both = "opencode-v2" in labels and "opencode" in labels
     if both and not include_claude:
@@ -172,7 +176,8 @@ def video(files, source, folder, *, plan=False):
     width, height = streams["original"]["width"], streams["original"]["height"]
     if width % 2 or height % 2:
         raise ValueError("Expected even dimensions")
-    columns = len(captions) // 2
+    rows = 1 if len(captions) == 2 else 2
+    columns = len(captions) // rows
     dest.parent.mkdir(mode=0o700, exist_ok=True)
     if dest.exists():
         raise FileExistsError(dest)
@@ -224,7 +229,7 @@ def video(files, source, folder, *, plan=False):
         temp = Path(stage) / "grid.mp4"
         result = probe("grid", temp)
         sync({"grid": result}, source)
-        if (result["width"], result["height"]) != (columns * width, 2 * height):
+        if (result["width"], result["height"]) != (columns * width, rows * height):
             raise ValueError("Unexpected composition")
         os.link(temp, dest)
     print(
@@ -247,14 +252,17 @@ if __name__ == "__main__":
     parser.add_argument("--claude-run", type=ident)
     parser.add_argument("--v2-run", type=ident, help="use a separately recorded native OpenCode 2 run")
     parser.add_argument("--legacy-view", action="store_true", help="explicitly include historical OpenCode 1 video")
+    parser.add_argument("--codex-pair", action="store_true", help="only the reference and Codex, side by side")
     parser.add_argument("--plan", action="store_true", help="print matched paths and labels before rendering")
     parser.add_argument("--host", choices=("h4", "h5"), default="h4")
     args = parser.parse_args()
     base = DATA / "harnesses" / args.run
+    if args.codex_pair and (args.claude_run or args.v2_run or args.legacy_view):
+        parser.error("--codex-pair cannot be combined with additional views")
     if args.legacy_view and args.v2_run and not args.claude_run:
         parser.error("--legacy-view with --v2-run requires --claude-run")
     files, source = read_sources(base, args.item, v2_run=args.v2_run,
-                                 legacy_view=args.legacy_view, plan=args.plan)
+                                 legacy_view=args.legacy_view, plan=args.plan, codex_pair=args.codex_pair)
     if args.claude_run:
         files = add_claude(files, source, args.claude_run, args.host)
     video(files, source, base, plan=args.plan)

@@ -43,4 +43,36 @@ python3 -B compare.py scene01 v8d_9b18ac5c02991f5575fd --legacy-view
 python3 -B compare.py scene02 v8d_5df07784548d40a638e7 --legacy-view --v2-run v2scene02 --claude-run v8d --host h4
 ```
 
-H4 的 `harnesses/comparison-check01/verify.log` 保存路径选择和 4 种版式的合成输入测试。真实成片须等各条任务都交付后再生成。不同客户端和 Claude Code 运行时的网关、引擎和负载有差异，画面对照用于核对动作、外观与接触点，不能直接当作吞吐基准。
+单独比较原片和 Codex 时，加 `--codex-pair` 输出左右双屏，后缀 `-codex.mp4`。这样在没有 OpenCode 2 的批次也能直接复核 Codex 成片。H4 的 `harnesses/comparison-check01/verify.log` 保存路径选择和 4 种网格的合成输入测试。双屏另经 12 帧合成输入验证。不同客户端和 Claude Code 运行时的网关、引擎和负载有差异，画面对照用于核对动作、外观与接触点，不能直接当作吞吐基准。
+
+## H4 上已运行的收尾进程
+
+2026-12-17 北京时间 13:19:21，H4 的两个独立进程已分别用 Linux pidfd 绑定本轮的 Codex 主进程。它们等待对应进程自然退出，不发起模型请求，不干预工具或训练，也不依赖本机 SSH 连接。
+
+| 批次 | 原进程 PID | 收尾 PID | 通过验收后生成 |
+|---|---:|---:|---|
+| `scene01` | 1119983 | 1798847 | 原片和 Codex 双屏，三套历史记录的独立归档 |
+| `scene02` | 2596201 | 1798848 | 双屏、v2 四屏、含 Claude 的六屏，Codex 归档 |
+
+运行中请保留原进程。收尾读取已绑定的会话 ID，核验原生目标、交换日志、时长、帧数与画面。归档时保留源目录，只对副本压缩和还原，逐文件校验。已压缩批次另检查 v8c 数据库。若目标失败或成片未通过严格复检，记录失败并保留证据，不生成对应对照。
+
+输出根目录为 `../../data/deepseek-v41-flash-1214/harnesses`。每批的 `completion/<批次>/summary.json` 记录当前阶段、验收结果、视频和归档明细，`events.jsonl` 与 `worker.log` 保存阶段和异常。对照在 `<批次>/comparison/`，完整归档和还原核对报告在 `archive-<批次>/`。状态 `waiting` 表示原任务仍未退出，`verified` 表示收尾检查全部通过，`failed` 需要检查错误。若服务器重启或收尾进程异常退出，可在 H4 本目录执行下面的命令接回。已通过的归档和视频不会重复生成。
+
+```bash
+base=../../data/deepseek-v41-flash-1214/harnesses
+for run in scene01 scene02; do
+    mkdir -p "$base/completion/$run"
+    nohup python3 -Bu finish.py "$run" >>"$base/completion/$run/worker.log" 2>&1 </dev/null &
+done
+```
+
+## 预检后的进展
+
+`python3 -B goal_progress.py scene01` 读取一次原生事件和实际返回给模型的图片载荷。换成 `scene02` 可检查另一条。北京时间 13:17 的结果保存在各自 `completion/<批次>/progress.json`。图像按模型输入内容区分，能识别同一路径上被覆盖的旧版本。
+
+| 首次预检通过后 | shell 命令 / 不同命令 | 看图次数 / 不同载荷 | 成功补丁或文件更改事件 |
+|---|---:|---:|---:|
+| scene01 | 375 / 375 | 233 / 195 | 22 |
+| scene02 | 245 / 239 | 154 / 125 | 19 |
+
+预检验证状态、运动、器材和手部约束，不能代替目标要求的逐帧外观比对。两个会话在预检通过后继续检查手部、灯光和物体轮廓。即使图片内容有变化，也不能据此断定视觉质量持续改善。
