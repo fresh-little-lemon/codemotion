@@ -17,6 +17,11 @@ model=${Q4_MODEL:-/data/data1/lwm_workspace/public/models/Qwen4-35B-A3B}
 image=lwm-swift:qwen4-validated-deps-261208
 tag=${Q4_TAG:-v8b-v2}
 reuse=${Q4_REUSE_TAG:-v8b-tools}
+extra=${Q4_EXTRA_REUSE_TAGS:-}
+if [[ $tag == v8b-v2 && ( $action == audit || $action == all ) && ! -v Q4_EXTRA_REUSE_TAGS ]]; then
+    extra=v8b-compact-source
+fi
+IFS=, read -r -a other_tags <<< "$extra"
 workers=${Q4_WORKERS:-16}
 [[ $workers =~ ^[1-9][0-9]*$ && $tag =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]] || exit 2
 [[ $reuse =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ && $tag != "$reuse" ]] || exit 2
@@ -45,6 +50,7 @@ flags=(--rm --pull never --read-only --network none --runtime=nvidia
     -e TOKENIZERS_PARALLELISM=false -e OMP_NUM_THREADS=1 -e MKL_NUM_THREADS=1 -e OPENBLAS_NUM_THREADS=1
     -e PYTHONPATH=/audit -e Q4_MODEL="$model" -e Q4_DATA="$data" -e Q4_WORKERS="$workers"
     -e Q4_REUSE_TAG="$reuse" -e Q4_ACTION="$action"
+    -e Q4_EXTRA_REUSE_TAGS="$extra"
     -e Q4_ASSETS="$assets" -e Q4_LEGACY="$legacy"
     -e HOME="$cache" -e HF_HOME="$cache/hf" -e MODELSCOPE_CACHE="$cache/ms"
     -e HF_MODULES_CACHE="$cache/modules" -e XDG_CACHE_HOME="$cache/xdg"
@@ -63,12 +69,21 @@ for split in train held; do
         flags+=(--mount "type=bind,src=$old/full/$split,dst=$old/full/$split,readonly")
     fi
 done
+for other in "${other_tags[@]}"; do
+    [[ $other =~ ^[[:alnum:]][[:alnum:]_.-]*$ && $other != "$tag" && $other != "$reuse" ]] || exit 2
+    for split in train held; do
+        for record in "$here/runs/$other/$split.summary.json" "$here/runs/$other/$split.audit.jsonl"; do
+            [[ -s $record ]] || { echo "missing previous audit $other/$split" >&2; exit 2; }
+            flags+=(--mount "type=bind,src=$record,dst=$record,readonly")
+        done
+    done
+done
 if [[ $action != check ]]; then flags+=(--mount "type=bind,src=$data,dst=$data,readonly"); fi
 if [[ -d $assets && $assets != "$legacy" && $assets != "$data/"* ]]; then
     flags+=(--mount "type=bind,src=$assets,dst=$assets,readonly")
 fi
 if [[ -n ${Q4_CPUSET:-} ]]; then flags+=(--cpuset-cpus "$Q4_CPUSET"); fi
-echo "action=$action tag=$tag reuse=$reuse workers=$workers image=$image log=$run.log" | tee "$run.log"
+echo "action=$action tag=$tag reuse=$reuse extra=$extra workers=$workers image=$image log=$run.log" | tee "$run.log"
 rc=0
 docker run -i "${flags[@]}" --entrypoint nice "$image" -n 17 python3 -B -u - <<'PY' 2>&1 | tee -a "$run.log" || rc=$?
 import json
@@ -86,6 +101,7 @@ os.umask(0o077)
 assert not list(Path("/dev").glob("nvidia[0-9]*"))
 action=os.environ["Q4_ACTION"]
 previous=os.environ["Q4_REUSE_TAG"]
+extras=[k for k in os.environ["Q4_EXTRA_REUSE_TAGS"].split(",") if k]
 prior=Path.cwd().parent / previous
 prepare.setup()
 
@@ -153,7 +169,16 @@ def enable_incremental():
     original=prepare.previous_rows
 
     def reuse(split,tag):
-        records=original(split,tag)
+        legacy=original(split,tag)
+        records=legacy.copy()
+        exact={}
+        matches={}
+        for name in extras:
+            # Additional compact sources qualify by exact JSONL digest only.
+            prior_rows=original(split,name)
+            records.update(prior_rows)
+            exact[name]=prior_rows.keys()
+            matches[name]=0
         direct={}
         for folder in sorted(history.iterdir()):
             direct.update(local_rows(folder,split,encoding))
@@ -164,13 +189,20 @@ def enable_incremental():
             for raw in f:
                 key=line_key(raw)
                 if key in records:
-                    repeat+=int(key in direct)
+                    if key in direct:
+                        repeat+=1
+                    else:
+                        for name in extras:
+                            if key in exact[name]:
+                                matches[name]+=1
+                                break
                     continue
-                old=linked_result(raw,records,os.environ["Q4_ASSETS"],os.environ["Q4_LEGACY"],seen)
+                old=linked_result(raw,legacy,os.environ["Q4_ASSETS"],os.environ["Q4_LEGACY"],seen)
                 if old:
                     records[key]=old
                     linked+=1
-        print(split,"prior_same_tag",repeat,"linked_rows",linked,"verified_links",len(seen),flush=True)
+        print(split,"prior_same_tag",repeat,"linked_rows",linked,"verified_links",len(seen),
+              "extra_exact",matches,flush=True)
         return records
     prepare.previous_rows=reuse
 
