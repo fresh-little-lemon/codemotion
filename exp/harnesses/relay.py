@@ -22,7 +22,10 @@ class Relay(socketserver.BaseRequestHandler):
             peers = {self.request: gateway, gateway: self.request}
             try:
                 while True:
-                    for src in select.select(list(peers), [], [])[0]:
+                    readable = select.select(list(peers), [], [], 1)[0]
+                    if not readable and self.server.finished.is_set():
+                        return
+                    for src in readable:
                         block = src.recv(65536)
                         if not block:
                             if src is self.request:
@@ -40,6 +43,12 @@ class Relay(socketserver.BaseRequestHandler):
 
 if __name__ == "__main__":
     with socketserver.ThreadingTCPServer(("127.0.0.1", 9999), Relay) as listener:
-        listener.daemon_threads = True
+        # The CLI can exit just after [DONE], before the HTTP trailer. Let
+        # server_close join the relay workers instead of abandoning their sockets.
+        listener.finished = threading.Event()
         threading.Thread(target=listener.serve_forever, daemon=True).start()
-        raise SystemExit(subprocess.call(sys.argv[1:]))
+        try:
+            raise SystemExit(subprocess.call(sys.argv[1:]))
+        finally:
+            listener.finished.set()
+            listener.shutdown()

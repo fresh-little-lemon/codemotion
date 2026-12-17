@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 import time
 
-from run import DATA, DRIVERS, MODEL, ident
+from run import CLIENT_NAMES, DATA, MODEL, ident, recording_client
 from verify import check, rows
 from archive import pack
 import wire
@@ -169,9 +169,9 @@ def main():
     parser.add_argument("action", choices=["create", "restore"])
     parser.add_argument("run", type=ident, help="source run for create, archive directory for restore")
     parser.add_argument("output", type=ident, help="new directory under data/.../harnesses")
-    parser.add_argument("--scaffold", required=True, choices=DRIVERS)
+    parser.add_argument("--scaffold", required=True, choices=CLIENT_NAMES)
     args = parser.parse_args()
-    cli = args.scaffold
+    cli = recording_client(BASE / args.run, args.scaffold, package=args.action == "restore")
     dest = BASE / args.output
     dest.mkdir(exist_ok=True)
     if args.action == "create":

@@ -5,7 +5,7 @@ import argparse
 import json
 import subprocess
 
-from run import DATA, DRIVERS, Job, capture, ident, offline
+from run import DATA, Job, add_client_selector, capture, ident, offline, select_client
 from profiles import HOME, SKILL_HOME
 
 CHECK = r"""
@@ -49,9 +49,10 @@ print(json.dumps(dict(uid=os.getuid(), interfaces=["lo"], video=video["streams"]
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("cli", choices=DRIVERS)
+    add_client_selector(parser)
     parser.add_argument("--run", required=True, type=ident)
     args = parser.parse_args()
+    select_client(args, parser)
     args.mode = "environment"
     args.context = 262144
     with (DATA / "v8d/h4/items.jsonl").open() as f:
@@ -59,7 +60,7 @@ def main():
     job.prepare()
     with offline() as endpoint, capture(job.cli, job.trace_file, endpoint, job.limits.output) as job.sock:
         skills = HOME + "/" + SKILL_HOME[job.cli] + "/skills"
-        result = subprocess.check_output(job.command("python3", "-c", CHECK, skills))
+        result = subprocess.check_output(job.command("python3", "-c", CHECK, skills), stdin=subprocess.DEVNULL)
         report = json.loads(result)
         assert int(report["video"]["nb_frames"]) == job.item["frames"]
         job.note("environment", **report)

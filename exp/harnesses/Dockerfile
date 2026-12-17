@@ -15,14 +15,6 @@ COPY codex_catalog.py /opt/whitebox/codex_catalog.py
 RUN --network=none python3 -B /opt/whitebox/codex_catalog.py > /opt/whitebox/codex-262144.json
 USER node
 
-FROM base AS opencode
-RUN --mount=type=cache,target=/root/.npm npm install -g opencode-ai@1.19.6 && opencode --version
-# OpenCode invokes rg while enumerating a skill's files. Its normal runtime
-# download is unavailable in --network none jobs.
-RUN --mount=type=cache,target=/root/.npm npm install -g @vscode/ripgrep-linux-x64@1.18.0 \
- && ln -s "$(npm root -g)/@vscode/ripgrep-linux-x64/bin/rg" /usr/local/bin/rg && rg --version
-USER node
-
 FROM base AS dsh
 # The v8c base has 24.22.2. dsh requires ^24.22.3 on Node 24.
 RUN --mount=type=cache,target=/root/.npm npm install --prefix /opt/cli-node node-linux-x64@24.22.3

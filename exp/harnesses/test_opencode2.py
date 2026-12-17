@@ -86,10 +86,13 @@ class Scenario(http.server.BaseHTTPRequestHandler):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run", required=True, type=ident)
-    parser.add_argument("--image", default="codemotion:harness-opencode-v2")
     parser.add_argument("--stage", choices=["failure", "resume", "normal", "pressure"], default="normal")
     parser.add_argument("--storage", choices=["raw", "compact"], default="raw")
-    args = parser.parse_args()
+    return exercise(**vars(parser.parse_args()))
+
+
+def exercise(run, stage, storage="raw"):
+    args = argparse.Namespace(run=run, stage=stage, storage=storage, image="codemotion:harness-opencode-v2")
     args.cli, args.mode, args.context = "opencode-v2", "fixture", 262144
     args.resume = args.stage == "resume"
     args.image_id = subprocess.check_output(["docker", "image", "inspect", args.image,

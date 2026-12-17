@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import threading
 
-from run import DATA, DRIVERS, Job, ProtocolError, capture, ident
+from run import DATA, DRIVERS, Job, ProtocolError, add_client_selector, capture, ident, select_client
 from profiles import MODEL
 
 MARKER = "CM_FIXTURE_SUMMARY_v1"
@@ -67,29 +67,15 @@ def messages(seq, tokens, summarize=False):
     yield dict(type="message_stop")
 
 
-def chat(seq, tokens, summarize=False):
-    chunk = dict(id=f"chatcmpl-{seq}", object="chat.completion.chunk", model=MODEL)
-    role = {"role": "assistant"}
-    action = {"index": 0, "id": f"call_{seq}", "type": "function",
-              "function": {"name": "bash", "arguments": json.dumps({"command": "pwd"})}}
-    tool = seq and not summarize
-    role.update({"tool_calls": [action]} if tool else {"content": MARKER if summarize else "Pressure test"})
-    yield dict(chunk, choices=[dict(index=0, delta=role, finish_reason=None)])
-    yield dict(chunk, choices=[dict(index=0, delta={}, finish_reason="tool_calls" if tool else "stop")])
-    yield dict(chunk, choices=[], usage=dict(prompt_tokens=tokens, completion_tokens=16, total_tokens=tokens + 16))
-
-
 class Fixture(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         cli = self.server.job.cli
         body = data.get("input") or data.get("messages", [])
         tail = str(body[-1]) if body else ""
-        summary = "CONTEXT CHECKPOINT COMPACTION" in tail or "Here is the conversation so far:" in tail
-        is_title = cli == "opencode" and not summary and not data.get("tools") and "title" in str(body[:1]).lower()
-        if not is_title:
-            self.server.step += 1
-        step = 0 if is_title else self.server.step
+        summary = "CONTEXT CHECKPOINT COMPACTION" in tail
+        self.server.step += 1
+        step = self.server.step
         if summary:
             self.server.summary_step = step
         if MARKER in str(body) or (not summary and step > (12 if cli == "dsh" else 2)):
@@ -98,13 +84,13 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(b'{"type":"error","error":{"type":"invalid_request_error","message":"fixture complete"}}')
             return
-        if summary or is_title:
+        if summary:
             tokens = 256
         elif cli == "dsh":
             tokens = 12000 + (step - 1) * 20016
         else:
             tokens = self.server.job.limits.compact + (-4096 if step == 1 else 1024)
-        events = {"opencode": chat, "dsh": messages, "codex": responses}[cli](step, tokens, summary)
+        events = {"dsh": messages, "codex": responses}[cli](step, tokens, summary)
         self.server.job.note("synthetic_usage", step=step, input=tokens)
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -113,18 +99,19 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         for n, event in enumerate(events):
             if cli == "codex":
                 event["sequence_number"] = n
-            if cli != "opencode":
-                self.wfile.write(b"event: " + event["type"].encode() + b"\n")
+            self.wfile.write(b"event: " + event["type"].encode() + b"\n")
             self.wfile.write(b"data: " + json.dumps(event).encode() + b"\n\n")
-        if cli == "opencode":
-            self.wfile.write(b"data: [DONE]\n\n")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("cli", choices=["codex", "dsh", "opencode"])
+    add_client_selector(parser)
     parser.add_argument("--run", required=True, type=ident)
     args = parser.parse_args()
+    select_client(args, parser)
+    if args.cli == "opencode-v2":
+        from test_opencode2 import exercise
+        return exercise(args.run, "pressure")
     args.mode, args.context = "pressure-fixture", 262144
     with (DATA / "v8d/h4/items.jsonl").open() as f:
         job = Job(args, json.loads(next(f)))

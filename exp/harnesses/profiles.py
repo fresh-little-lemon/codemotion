@@ -8,9 +8,9 @@ HOME = "/home/node"
 PROJECT = HOME + "/project"
 MODEL = "deepseek-v4.1-flash"
 BASE = "http://127.0.0.1:9999"
-SKILL_HOME = {"codex": ".agents", "opencode": ".config/opencode", "opencode-v2": ".config/opencode",
+SKILL_HOME = {"codex": ".agents", "opencode-v2": ".config/opencode",
               "dsh": ".dsh"}
-GOAL_MODE = {"codex": "thread/goal/set", "opencode": "external-validation-and-session-resume",
+GOAL_MODE = {"codex": "thread/goal/set",
              "opencode-v2": "session.command goal",
              "dsh": "sdk session/query /goal"}
 
@@ -69,27 +69,6 @@ def configure(cli, workspace: Path, limits, *, resume=False):
                 "WHITEBOX_API_KEY": "EMPTY", "OPENCODE_EXPERIMENTAL_DISABLE_FILEWATCHER": "true",
                 "OPENCODE_DISABLE_FILEWATCHER": "true", "OPENCODE_DISABLE_MODELS_FETCH": "1",
                 "OPENCODE_DISABLE_AUTOUPDATE": "1"}
-
-    if cli == "opencode":
-        native_model = "whitebox/" + MODEL
-        cfg = {
-            "model": native_model, "small_model": native_model,
-            "enabled_providers": ["whitebox"], "autoupdate": False,
-            "compaction": {"auto": True, "reserved": limits.output},
-            "provider": {"whitebox": {
-                "npm": "@ai-sdk/openai-compatible", "name": "whitebox",
-                "options": {"baseURL": BASE + "/v1", "apiKey": "EMPTY", "timeout": 900000},
-                "models": {MODEL: {
-                    "name": MODEL, "attachment": True, "reasoning": True, "tool_call": True,
-                    "modalities": {"input": ["text", "image"], "output": ["text"]},
-                    "interleaved": {"field": "reasoning_content"},
-                    "limit": {"context": limits.context, "input": limits.context, "output": limits.output},
-                }}
-            }},
-        }
-        if not resume:
-            (skills.parent / "opencode.json").write_text(json.dumps(cfg, indent=2) + "\n")
-        return {"OPENCODE_DISABLE_MODELS_FETCH": "1", "OPENCODE_DISABLE_AUTOUPDATE": "1"}
 
     cfg = [
         {"id": "llm-deepseek", "config": {

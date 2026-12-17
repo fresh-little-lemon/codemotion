@@ -12,7 +12,6 @@ import uuid
 
 PATHS = {
     "codex": {"/v1/responses"},
-    "opencode": {"/v1/chat/completions"},
     "opencode-v2": {"/v1/chat/completions"},
     "dsh": {"/v1/messages", "/v1/messages/count_tokens"},
 }

@@ -13,7 +13,7 @@ import sys
 import threading
 import time
 
-from run import DATA, DRIVERS, HERE, MODEL, TOLERANCE_S, ident, limits
+from run import CLIENT_NAMES, DATA, HERE, MODEL, TOLERANCE_S, canonical_client, ident, limits
 from whitebox_orchestrator.entry_script import RETRY_DELAY_START_S, RETRY_DELAY_CAP_S
 from whitebox_orchestrator.settings import RunSettings
 
@@ -140,7 +140,7 @@ class Manager:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--scaffold", choices=DRIVERS, required=True)
+    parser.add_argument("--scaffold", choices=CLIENT_NAMES, type=canonical_client, required=True)
     parser.add_argument("--run", required=True, type=ident)
     parser.add_argument("--items", type=Path)
     parser.add_argument("--mode", choices=["whitebox", "probe", "offline"])
@@ -165,7 +165,11 @@ def main():
     if args.concurrency < 1:
         parser.error("concurrency must be positive")
     if args.resume:
+        if not (root / "run/config.json").is_file():
+            parser.error("no resumable batch under the selected client")
         cfg = json.loads((root / "run/config.json").read_text())
+        if cfg["scaffold"] != args.scaffold:
+            parser.error("historical client configuration is read-only")
         for key in ("mode", "storage", "context", "max_resumes", "retry_delay"):
             value = getattr(args, key)
             if value is not None and value != cfg[key]:

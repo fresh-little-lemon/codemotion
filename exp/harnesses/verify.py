@@ -159,7 +159,9 @@ def inspect_video(trace):
     """Repeat the exact gate, including for jobs completed before it shipped."""
     meta = json.loads((trace / "log" / "run.json").read_text())
     path = trace.parents[1] / "whitebox" / (trace.name + ".mp4")
-    result = check_video(meta["image_id"], Path(meta["item"]["video"]), path)
+    # Read historical OpenCode videos with the current v8c-based media tools.
+    image = "codemotion:harness-opencode-v2" if meta["cli"] == "opencode" else meta["image_id"]
+    result = check_video(image, Path(meta["item"]["video"]), path)
     require(result["ok"], "video gate failed: " + str(result["problems"]))
     video = result["info"]
     stream, source = video["video"], video["source"]

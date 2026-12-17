@@ -28,6 +28,31 @@ from delivery import TOLERANCE_S, check_video
 from profiles import GOAL_MODE, HOME, MODEL, PROJECT, SKILL_HOME, configure
 
 ENDPOINT = "http://127.0.0.1:18105"
+CLIENT_NAMES = (*DRIVERS, "opencode")
+
+
+def canonical_client(name):
+    return "opencode-v2" if name == "opencode" else name
+
+
+def add_client_selector(parser):
+    parser.add_argument("cli", nargs="?", type=canonical_client, choices=CLIENT_NAMES)
+    parser.add_argument("--scaffold", type=canonical_client, choices=CLIENT_NAMES,
+                        help="opencode and opencode-v2 both use OpenCode 2.5.1")
+
+
+def select_client(args, parser):
+    if args.cli and args.scaffold and args.cli != args.scaffold:
+        parser.error("conflicting client selectors")
+    args.cli = args.cli or args.scaffold
+    if not args.cli:
+        parser.error("select a client or pass --scaffold")
+
+
+def recording_client(root, name, *, package=False):
+    """Preserve access to historical literal paths, including those in v1 archives."""
+    literal = root / (name + ".tar.zst" if package else name)
+    return name if literal.exists() else canonical_client(name)
 
 
 @contextlib.contextmanager
@@ -61,7 +86,7 @@ def ident(value):
 
 class Job:
     def __init__(self, args, item):
-        self.cli, self.mode = args.cli, args.mode
+        self.cli, self.mode = canonical_client(args.cli), args.mode
         self.limits = limits(args.context)
         self.session = None
         self.item = item
@@ -138,7 +163,11 @@ class Job:
 
     def restore(self):
         from verify import native_session
+        if self.cli == "opencode-v2" and not (self.logs / "run.json").is_file():
+            raise ValueError("no OpenCode v2 session for this run and item; older recordings are read-only")
         meta = json.loads((self.logs / "run.json").read_text())
+        if self.cli == "opencode-v2" and meta["goal_mode"] != GOAL_MODE[self.cli]:
+            raise ValueError("legacy OpenCode sessions are read-only")
         if (meta["mode"], meta["item"], meta["limits"]) != (self.mode, self.item, vars(self.limits)):
             raise ValueError("use the original mode, item and limits for --resume")
         # The tag may have been upgraded while this session was running.
@@ -215,8 +244,7 @@ class Job:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("cli", nargs="?", choices=DRIVERS)
-    parser.add_argument("--scaffold", choices=DRIVERS, help="same client selector as batch.py")
+    add_client_selector(parser)
     parser.add_argument("--run", type=ident, required=True)
     parser.add_argument("--mode", choices=["offline", "probe", "whitebox"], default="whitebox")
     parser.add_argument("--items", type=Path, default=DATA / "v8d/h4/items.jsonl")
@@ -227,11 +255,7 @@ def main():
     parser.add_argument("--image-id", help=argparse.SUPPRESS)
     parser.add_argument("--resume", action="store_true", help="adopt the exact failed native session")
     args = parser.parse_args()
-    if args.cli and args.scaffold and args.cli != args.scaffold:
-        parser.error("conflicting client selectors")
-    args.cli = args.cli or args.scaffold
-    if not args.cli:
-        parser.error("select a client or pass --scaffold")
+    select_client(args, parser)
     with args.items.open() as fp:
         item = json.loads(next(line for i, line in enumerate(fp, 1) if i == args.row))
     job = Job(args, item)

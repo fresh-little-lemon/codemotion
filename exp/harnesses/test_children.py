@@ -7,8 +7,8 @@ import json
 import re
 import threading
 
-from run import DATA, DRIVERS, Job, capture, ident
-from test_limits import responses, chat, messages
+from run import DATA, DRIVERS, Job, add_client_selector, capture, ident, select_client
+from test_limits import responses, messages
 from verify import check
 
 NOTE = "CM_LINEAGE_CHILD_FIXTURE"
@@ -49,12 +49,7 @@ def invoke(cli, step, request):
             goal_id = re.search(r"goal-[a-f0-9-]{36}", str(request["messages"][-1]))[0]
             return tool_messages(step, "update_goal", {"goal_id": goal_id, "revision": 1, "action": "complete"})
         return messages(step, 512, summarize=True)
-    if step == 1:
-        reply = list(chat(step, 512))
-        call = reply[0]["choices"][0]["delta"]["tool_calls"][0]["function"]
-        call.update(name="task", arguments=json.dumps(dict(TASK, subagent_type="explore")))
-        return reply
-    return chat(step, 512, summarize=True)
+    raise ValueError(cli)
 
 
 class Fixture(http.server.BaseHTTPRequestHandler):
@@ -83,18 +78,19 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         for n, event in enumerate(reply):
             if cli == "codex":
                 event["sequence_number"] = n
-            if cli != "opencode":
-                self.wfile.write(b"event: " + event["type"].encode() + b"\n")
+            self.wfile.write(b"event: " + event["type"].encode() + b"\n")
             self.wfile.write(b"data: " + json.dumps(event).encode() + b"\n\n")
-        if cli == "opencode":
-            self.wfile.write(b"data: [DONE]\n\n")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("cli", choices=["codex", "dsh", "opencode"], help="For v2 use test_opencode2.py")
+    add_client_selector(parser)
     parser.add_argument("--run", type=ident, required=True)
     args = parser.parse_args()
+    select_client(args, parser)
+    if args.cli == "opencode-v2":
+        from test_opencode2 import exercise
+        return exercise(args.run, "normal")
     args.mode, args.context = "fixture", 262144
     with (DATA / "v8d/h4/items.jsonl").open() as fp:
         job = Job(args, json.loads(next(fp)))

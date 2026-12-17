@@ -83,7 +83,9 @@ def client(sid, goal, model):
             path = OUTPUT / (sid + ".objective.txt")
             path.write_text(goal)
             goal = f"Read and fulfill the complete objective in {path}, including any validation feedback."
-        objective = "resume" if prior and prior["status"] == "paused" and prior["objective"] == goal else goal
+        # The native slash-command parser trims its arguments. A trailing
+        # newline in /goal.txt must not turn a resume into a replacement goal.
+        objective = "resume" if prior and prior["status"] == "paused" and prior["objective"] == goal.strip() else goal
         if prior:
             emit("prior_goal", sessionID=sid, goal=prior)
         api("/session/" + sid + "/command", {"name": "goal", "text": objective})

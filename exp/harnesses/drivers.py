@@ -137,30 +137,6 @@ def dsh(job, objective):
             raise ProtocolError(f"dsh goal ended with {finished['finishReason']}")
 
 
-def opencode(job, objective):
-    cmd = ["opencode", "run", "--format", "json", "--thinking", "--auto"]
-    if job.session:
-        cmd += ["--session", job.session]
-    elif job.mode in {"probe", "fixture"}:
-        # Keep the skill probe in one inference slot while the other runs continue.
-        cmd += ["--title", "CodeMotion skill probe"]
-    error = None
-    with Session(job, cmd + [objective]) as session:
-        session.child.stdin.close()
-        for line in session.child.stdout:
-            session.outlog.write(line)
-            try:
-                event = json.loads(line)
-            except ValueError:
-                continue
-            if event.get("sessionID") and not job.session:
-                job.bind(event["sessionID"])
-            if event.get("type") == "error":
-                error = event.get("error") or "OpenCode error"
-    if not job.session or error:
-        raise ProtocolError(f"OpenCode session did not finish: {error!r}")
-
-
 def opencode_v2(job, objective):
     final = None
     with Session(job, ["python3", "-Bu", "/opencode2.py"]) as proc:
@@ -180,4 +156,4 @@ def opencode_v2(job, objective):
         raise ProtocolError(f"OpenCode goal status: {final!r}")
 
 
-DRIVERS = {"codex": codex, "opencode": opencode, "opencode-v2": opencode_v2, "dsh": dsh}
+DRIVERS = {"codex": codex, "opencode-v2": opencode_v2, "dsh": dsh}
