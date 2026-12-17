@@ -136,7 +136,7 @@ def linked_result(raw, records, new, old, seen):
     return previous
 
 
-def local_rows(folder, split, encoding):
+def local_rows(folder, split, encoding, *, keep_overlength=False):
     marker=folder/"encoding.json"
     summary=folder/f"{split}.summary.json"
     report=folder/f"{split}.audit.jsonl"
@@ -146,9 +146,18 @@ def local_rows(folder, split, encoding):
              else json.loads(marker.read_text()) if marker.is_file() else None)
     if version!=encoding:
         return {}
+    selected={}
     with report.open("rb") as f:
-        return {r["line_key"]:r for raw in f if raw.endswith(b"\n")
-                and (r:=json.loads(raw))["status"]=="ok"}
+        for raw in f:
+            if not raw.endswith(b"\n"):
+                continue
+            row=json.loads(raw)
+            if row["status"]=="ok" and 0<row.get("length",0)<=prepare.LIMIT:
+                selected[row["line_key"]]=row
+            elif (keep_overlength and row["status"]=="overlength"
+                  and row.get("length",0)>prepare.LIMIT):
+                selected[row["line_key"]]=row
+    return selected
 
 
 def enable_incremental():
@@ -175,7 +184,8 @@ def enable_incremental():
         matches={}
         for name in extras:
             # Additional compact sources qualify by exact JSONL digest only.
-            prior_rows=original(split,name)
+            prior_rows=local_rows(root.parent/name,split,encoding,
+                                  keep_overlength=name=="v8b-compact-source")
             records.update(prior_rows)
             exact[name]=prior_rows.keys()
             matches[name]=0
@@ -184,11 +194,12 @@ def enable_incremental():
             direct.update(local_rows(folder,split,encoding))
         records.update(direct)
         seen=set()
-        linked=repeat=0
+        linked=repeat=oversized=0
         with (prepare.DATA/f"{split}.jsonl").open("rb") as f:
             for raw in f:
                 key=line_key(raw)
                 if key in records:
+                    oversized+=int(records[key]["status"]=="overlength")
                     if key in direct:
                         repeat+=1
                     else:
@@ -202,7 +213,7 @@ def enable_incremental():
                     records[key]=old
                     linked+=1
         print(split,"prior_same_tag",repeat,"linked_rows",linked,"verified_links",len(seen),
-              "extra_exact",matches,flush=True)
+              "extra_exact",matches,"reused_overlength",oversized,flush=True)
         return records
     prepare.previous_rows=reuse
 
@@ -230,9 +241,10 @@ if action=="check":
         (v2/"x").write_bytes(b"fixture")
         assert not linked_result(row(v2),records,str(v2),str(v1),set())
         (v2/"encoding.json").write_text('{"revision":1}')
-        (v2/"train.audit.jsonl").write_bytes(b'{"line_key":"ok","status":"ok"}\n'
-                b'{"line_key":"long","status":"overlength"}\n{"unfinished"')
+        (v2/"train.audit.jsonl").write_bytes(b'{"line_key":"ok","status":"ok","length":262144}\n'
+                b'{"line_key":"long","status":"overlength","length":262145}\n{"unfinished"')
         assert list(local_rows(v2,"train",{"revision":1}))==["ok"]
+        assert local_rows(v2,"train",{"revision":1},keep_overlength=True)["long"]["status"]=="overlength"
         assert not local_rows(v2,"train",{"revision":2})
         print("hardlink, loss-change, unrelated copy, partial retry and old-encoding checks passed")
     for split,n in (("train",max(16,prepare.WORKERS*3)),("held",4)):
