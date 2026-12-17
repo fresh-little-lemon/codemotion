@@ -17,6 +17,8 @@ umask 077
 case $action in
     export)
         docker image inspect --format '{{.Id}}' "${images[@]}" >/dev/null
+        [[ "$(docker image inspect --format '{{.Id}}' codemotion:harness-opencode)" == "$(docker image inspect --format '{{.Id}}' codemotion:harness-opencode-v2)" ]] ||
+            { echo "OpenCode must point to the v2 image" >&2; exit 1; }
         mkdir -p "$root/env/harnesses"
         mkdir "$directory"
         for t in "${images[@]}"; do
@@ -38,6 +40,10 @@ if tags!=sorted(sys.argv[1:]):
 print("archive tags",tags,"unique layers",len({p for row in rows for p in row["Layers"]}))' "${recorded[@]}"
         ;;
     load)
+        main=$(awk '$1=="codemotion:harness-opencode"{print $2}' "$directory/images.txt")
+        v2=$(awk '$1=="codemotion:harness-opencode-v2"{print $2}' "$directory/images.txt")
+        [[ -n "$main" && "$main" == "$v2" ]] ||
+            { echo "Only bundles with OpenCode v2 as the default can be imported" >&2; exit 1; }
         while read -r t id; do
             [[ "$t" =~ ^codemotion:harness-(codex|opencode|dsh|opencode-v2)$ && "$id" =~ ^sha256:[0-9a-f]{64}$ ]]
             current=$(docker image inspect --format '{{.Id}}' "$t" 2>/dev/null || true)

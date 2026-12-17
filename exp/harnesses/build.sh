@@ -24,5 +24,6 @@ for cli in "$@"; do
     docker build --network host --pull=false --progress plain "${target[@]}" --tag "$tag" .
     docker image inspect "$tag" --format '{{.Id}}'
     docker run --rm --pull never --network none --entrypoint "$binary" "$tag" --version
+    if [[ $cli == opencode-v2 ]]; then docker image tag "$tag" codemotion:harness-opencode; fi
   ) 2>&1 | tee "$log_dir/$(date -u +%Y%m%dT%H%M%SZ)-$cli.log"
 done
