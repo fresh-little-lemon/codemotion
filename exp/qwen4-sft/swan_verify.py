@@ -82,6 +82,34 @@ def totals(points):
     }
 
 
+def console_counts(run, level):
+    """Count only records that carry the requested severity, even if the server returns mixed pages."""
+    matched = seen = total = 0
+    first_size = 0
+    previous = None
+    offset = 0
+    while True:
+        response = run.logs(offset=offset, level=level)
+        page = response.get("logs") or []
+        if offset == 0:
+            first_size = len(page)
+            total = response.get("count", first_size)
+            if type(total) is not int or total < 0:
+                raise ValueError("invalid log count")
+        if not page or page == previous:
+            break
+        seen += len(page)
+        matched += sum(
+            isinstance(row, dict) and str(row.get("level", "")).upper() == level for row in page
+        )
+        if seen >= total:
+            break
+        previous = page
+        offset += 1
+    return dict(count=matched, first_page=first_size, returned=seen, server_count=total,
+                fully_read=seen >= total, present=matched > 0)
+
+
 def inspect_cloud(api, requested=None):
     run, report = select(api, requested)
     custom = metrics(run, "CUSTOM")
@@ -95,14 +123,7 @@ def inspect_cloud(api, requested=None):
     report["known_sampled_points"] = {k: custom.get(k, 0) for k in KNOWN}
     report["sample_limit_per_series"] = SAMPLE
     # The SDK returns overlapping log levels. Never sum levels or emit the records.
-    report["console"] = {}
-    for level in LEVELS:
-        result = run.logs(offset=0, level=level)
-        page = result.get("logs") or []
-        count = result.get("count", len(page))
-        if type(count) is not int or count < 0:
-            raise ValueError("invalid log count")
-        report["console"][level] = {"count": count, "first_page": len(page), "present": bool(page)}
+    report["console"] = {level: console_counts(run, level) for level in LEVELS}
     return report
 
 

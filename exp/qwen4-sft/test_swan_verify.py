@@ -1,6 +1,5 @@
 """Offline verification including disclosure guards. No token, SDK or cloud required."""
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -33,7 +32,7 @@ class Run:
 
     def logs(self, offset, level):
         assert offset == 0
-        rows = [] if level in ("INFO", "WARN") else [{"content": "private-console"}]
+        rows = [] if level in ("INFO", "WARN") else [{"content": "private-console", "level": "ERROR"}]
         return {"logs": rows, "count": len(rows)}
 
 
@@ -85,6 +84,27 @@ class Verification(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify.inspect_cloud(self.api, "../other")
         self.api.run.assert_not_called()
+
+    def test_server_ignores_level_selector(self):
+        self.newer.logs = Mock(return_value={"count": 2, "logs": [{"level": "INFO"}, {"level": "info"}]})
+        report = verify.inspect_cloud(self.api)
+        self.assertEqual(report["console"]["INFO"]["count"], 2)
+        self.assertEqual(report["console"]["ERROR"]["server_count"], 2)
+        for level in ("DEBUG", "WARN", "ERROR"):
+            self.assertEqual(report["console"][level]["count"], 0)
+
+    def test_log_shards_and_incomplete_result(self):
+        self.newer.logs = Mock(side_effect=[
+            {"count": 3, "logs": [{"level": "INFO"}, {"level": "ERROR"}]},
+            {"count": 3, "logs": [{"level": "INFO"}]},
+        ])
+        result = verify.console_counts(self.newer, "INFO")
+        self.assertEqual(result["count"], 2)
+        self.assertTrue(result["fully_read"])
+        self.newer.logs = Mock(return_value={"count": 3, "logs": [{"level": "INFO"}]})
+        result = verify.console_counts(self.newer, "INFO")
+        self.assertFalse(result["fully_read"])
+        self.assertEqual(result["count"], 1)
 
     def test_sdk_diagnostics_and_error_are_not_forwarded(self):
         code = """
