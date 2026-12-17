@@ -11,6 +11,7 @@ from swift.dataset.packing import PackingDataset, calculate_matched_group
 from swift.dataset.utils import LazyLLMDataset
 from swift.pipelines.utils import get_cached_dataset
 
+from check_cache import verify as check_cache
 from q4_runtime import complete_batches, install_packing
 
 
@@ -129,6 +130,9 @@ def prepare(template, data, load, fingerprint, limit, batch, probe_visual=False)
         ds = load(path, len(rows[split]), cached=True)
         datasets[split] = ds.add_column("lengths", [[r["length"]] for r in rows[split]])
     full, groups = cache_and_check(template, Path("full"), rows, datasets, batch, limit)
+    if (data.parent / "raw").is_dir():
+        for split in ("train", "held"):
+            check_cache(data, Path.cwd(), split)
     selection = {
         "train": select_probe(groups["train"], rows["train"], limit),
         "held": [max(range(len(rows["held"])), key=lambda i: rows["held"][i]["image_tokens"])]

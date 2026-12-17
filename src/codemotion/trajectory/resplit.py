@@ -8,7 +8,7 @@ from pathlib import Path
 from .capture import loads
 from .export import atomic
 from .refine import split
-from .swift import dump
+from .swift import dump, training_row
 
 
 def main():
@@ -62,7 +62,7 @@ def main():
                 expanded.append(
                     (
                         dump(dict(key, id=m["id"])),
-                        dump(dict(messages=r["messages"], tools=dump(r["tools"]), images=r["images"])),
+                        dump(training_row(r)),
                     )
                 )
             receipt["rows"][pos : pos + 1] = insert

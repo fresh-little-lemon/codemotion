@@ -16,6 +16,13 @@ def dump(x):
     return json.dumps(x, ensure_ascii=False, separators=(",", ":"))
 
 
+def training_row(raw):
+    """Project the review file onto Swift's schema without mutating either view."""
+    if set(raw) != {"messages", "tools", "images", "provenance"} or not isinstance(raw["tools"], list):
+        raise ValueError("invalid raw trajectory fields")
+    return dict(messages=raw["messages"], tools=dump(raw["tools"]), images=raw["images"])
+
+
 def literal(s):
     # Prevent XML examples in ordinary text from consuming real visual inputs.
     return (

@@ -4,26 +4,45 @@
 
 ## 查看一条训练数据
 
-工作目录为 H4 和 H5 共享的 CodeMotion 项目根目录。下例查看训练集第 1 行对应的展开 JSON。
+H4、H5 共用同一份数据。在 CodeMotion 项目根目录执行下列命令，按训练行号查看可读 JSON。将 `split` 改为 `held` 可以查看验证集。
 
 ```bash
-batch=$PWD/data/deepseek-v41-flash-1214/v8b
-d=$batch/ms-swift-sft
-id=$(python3 -c 'import json,sys; print(json.loads(open(sys.argv[1]).readline())["id"])' "$d/training/train.index")
-less "$d/raw/$id.json"
+d=$PWD/data/deepseek-v41-flash-1214/v8b/ms-swift-sft
+split=train
+n=1
+file=$(awk -F '\t' -v line="$n" '$1 == line { print $2; exit }' "$d/$split.tsv")
+less "$d/$file"
 ```
 
 | 路径 | 内容 |
 | --- | --- |
-| `training/train.jsonl`、`training/held.jsonl` | Swift 读取的消息、工具定义和图片路径。每行一个样本 |
-| `training/train.index`、`training/held.index` | 与相应 JSONL 逐行对应。包含样本 ID、视频、源分组、智能体、压缩窗口序号 |
-| `training/assets/image/xx/` | 图片按内容去重，以摘要前两位分目录。训练容器按宿主机绝对路径只读挂载 |
-| `raw/<id>.json` | 缩进展开的消息、图片、工具数组和 `provenance`。这里保留每个目标的原始行号、请求引用和消息 ID |
-| `.build/verified.json` | 发布后逐行核对、分组、图像和实际训练标签统计 |
+| `training/{train,held}.jsonl` | 训练集和留出集，每行包含 `messages`、`tools` 和 `images` |
+| `raw/<id>.json` | 同一行的缩进版本。工具定义从 JSON 字符串展开为数组，额外的 `provenance` 记录来源。消息、工具调用参数、监督开关、图片顺序与训练行一致 |
+| `train.tsv`、`held.tsv` | 以 1 为起始的行号、相对路径、视频、来源组、智能体、压缩窗口、图片数、总 token、监督 token、静态包号和包内位置 |
+| `training/{train,held}.index` | 供程序使用的逐行 JSON 索引 |
+| `training/assets/image/xx/` | 按内容去重后的图片。训练容器按宿主机绝对路径只读挂载 |
+| `.build/verified.json` | 发布后逐行核对、来源隔离、图片和监督标签统计 |
 
-`provenance.compact_index` 从 0 开始。多段拆分时 `parent` 指向拆分前的样本 ID。若早期报文缺失，`exchange` 可为空，此时以同一请求链后续完整输入和会话记录为依据。原始报文仍保存在 v8b 的抓包目录。
+### 文件名和父子会话
 
-子会话另有三个可选字段。`agent_type` 记录分工，`spawn_depth` 记录层数，`parent_tool_call_id` 对应父会话的 `tool_calls[].id`。这些值取自同名 `.meta.json`，不按时间顺序猜测。客户端没有提供时只保留可确认的会话标识。
+以 `v8b_8550ed1c1ac29d3e2956-w001-0001-p01.json` 为例。文件名各段的编号从 0 开始，和 TSV 中从 1 开始的行号不同。
+
+- `v8b_8550ed1c1ac29d3e2956` 是本次视频任务的 ID。
+- `w001` 对应 `provenance.compact_index`。每个智能体独立计数。首次压缩前为 `w000`，遇到一次 `compact_boundary` 后变为 `w001`。
+- `0001` 是这个任务导出的第 2 段轨迹。主会话和子会话共用递增序号。同一窗口内，若请求链断开或历史、工具集合变化，也可能产生多段。
+- `p01` 是该段按 Qwen4 模板实测超长后切出的第 2 部分。未切分时省略。每次切分追加一个 `p` 后缀，`provenance.parent` 记录切分前的 ID。相邻部分可能保留相同的历史，每个动作只监督一次。
+
+训练行在发布时打乱。上述例子的 `p00` 和 `p01` 在本次训练集的第 8,323 行和第 2,654 行。若要按时间审阅同一智能体，先按任务 ID 和 `provenance.agent` 筛选，再按文件名排序。
+
+子会话由 `provenance.agent` 标识，主会话为 `main`。客户端还可能在 `.meta.json` 中提供分工、层级和父调用，对应 `agent_type`、`spawn_depth` 和 `parent_tool_call_id`。例如 [v8f 的独立实验](../../../exp/v8f/REVIEW.md) 在 `data/deepseek-v41-flash-1214/v8f/review/live01/ms-swift-sft/raw/` 中保存了父子会话。
+
+| 文件 | 如何对照 |
+| --- | --- |
+| `live01-w000-0000.json` | 主会话第 37 行是第 3 个 Agent 调用的 ID，第 58 行是对应回执的调用 ID |
+| `live01-w000-0001.json` | 子会话第 33 行是智能体 ID，第 50 行是同一个父调用 ID，角色为实验设计复核 |
+| `live01-w000-0002.json`、`live01-w000-0003.json` | 另两个子会话分别负责吞吐和延迟复核 |
+
+每个监督目标的原始行号、请求引用和消息 ID 保存在 `provenance.targets`。早期报文缺失时，`exchange` 可为空，此时使用同一请求链的后续完整输入和会话记录。
 
 ## 如何生成监督目标
 
@@ -31,7 +50,7 @@ less "$d/raw/$id.json"
 2. `transcript` 沿用 `agent-scaffold-trajectory-export` 的会话发现、回复分块归并和工具转换思路。读取主 JSONL 与同名目录中的子会话，按 `agentId` 或子路径分组。用 `requestRef` 连接请求和客户端实际保留的回复，按 `apiBlockIndex` 归并内容。遇到 `compact_boundary` 结束当前窗口。请求链断开、历史结构或工具集合变化也会切开，最后一个窗口照常保留。
 3. `capture` 用 HTTP 的 `request-id` 定位 SQLite 中的请求和响应，按偏移解压 zstd 数据块，解析流式回复。旧版子会话缺少请求引用时，用唯一的响应消息 ID 找回原请求。无法唯一关联的子会话需要核查，发布会停止。
 4. `export` 从窗口末端完整输入恢复历史，补入末轮回答。通过消息位置和客户端块确认历史里的监督目标。服务端摘要、未被客户端采纳的请求、截断和缺少可见动作的回复均不生成独立标签。压缩后的摘要可作为新窗口的条件。
-5. `swift` 先按调用 ID 配对工具回执，再按实际顺序提取图片。思考用 `<think>` 标签，工具参数和训练行的工具定义序列化为 JSON 字符串。只有标记 `loss=true` 的助手回复参与监督。默认屏蔽产生明确工具错误的那一轮，保留其后的纠错行为。
+5. `swift` 按调用 ID 配对工具回执，按实际顺序提取图片。所有助手消息都显式写入布尔值 `loss`。参与监督的回复包含思考、正文和工具调用。即使工具返回错误，发起调用和后续纠错的助手回复也照常监督。工具回执、用户消息、系统输入、视觉输入和重复历史只提供上下文。
 6. 用训练镜像内的 Qwen4 模板计算实际长度。超长时 `refine` 保留系统和开场指令，按完整动作边界分段。重叠历史关闭监督。极端长宽比图片保留原文件，另存短边补白副本。`verify` 逐行检查监督目标唯一性、配对、原图路径、模板长度、打包索引覆盖及原片隔离。
 
 ## 在新数据目录重新构建
@@ -60,7 +79,7 @@ tag=$RUN_ID-initial
 Q4_TAG=$tag bash "$q/prep.sh" audit train held
 ```
 
-首次检查可能因超长返回 1。核查 `$q/runs/$tag/{train,held}.summary.json`，仅对长度或极端比例图片进行以下修复。其他模板报错需要先定位。每个新数据集只执行一次 `refine`，用于处理错误动作和初次拆分。
+首次检查可能因超长返回 1。核查 `$q/runs/$tag/{train,held}.summary.json`，仅对长度或极端比例图片进行以下修复。其他模板报错需要先定位。每个新数据集只执行一次 `refine`。
 
 ```bash
 python3 -m codemotion.trajectory.refine "$d" "$q/runs/$tag"
@@ -82,7 +101,7 @@ python3 -m codemotion.trajectory.verify "$d" "$q/runs/$Q4_TAG"
 
 | 分组 | 原视频组 | 片段 | 样本 | 含视觉的输入 token | 监督 token | 监督回复 | 训练包 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 训练 | 2,614 | 2,880 | 9,692 | 2,011,054,211 | 933,601,580 | 602,456 | 8,435 |
-| 留出 | 67 | 73 | 230 | 45,562,037 | 21,405,533 | 14,058 | 190 |
+| 训练 | 2,614 | 2,880 | 9,692 | 2,011,054,211 | 975,903,653 | 621,178 | 8,435 |
+| 留出 | 67 | 73 | 230 | 45,562,037 | 22,387,811 | 14,494 | 190 |
 
-共引用 287,136 张不同图片。515 行需要长度拆分，5 张极窄图使用补白副本。19,158 条产生工具错误的回复仅用作历史。训练集最长 262,143 token。原始统计可从 `.build/verified.json`、`.build/refine.json`、`exp/qwen4-sft/runs/v8b-final/*.summary.json` 复核。
+共引用 287,136 张不同图片。515 行需要长度拆分，5 张极窄图使用补白副本。训练集最长 262,143 token。实际模板标注了 775,939 次训练工具调用和 18,007 次验证工具调用。发布前用 `verify` 逐条对照可读 JSON、训练行、模板审核记录和拼包计划，通过后才输出行号索引。`fit` 还会核对 Swift 落盘的 Arrow 缓存，覆盖助手回复拆出的每个工具调用及其监督标记。详见 `.build/verified.json` 和 `exp/qwen4-sft/runs/v8b-tools/*.summary.json`。

@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .capture import loads
 from .export import atomic
-from .swift import dump
+from .swift import dump, training_row
 
 LIMIT = 262144
 
@@ -112,7 +112,6 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("out", type=Path)
     p.add_argument("audit", type=Path)
-    p.add_argument("--keep-errors", action="store_true")
     args = p.parse_args()
     root = args.out.resolve()
     train = root / "training"
@@ -138,12 +137,7 @@ def main():
             rid = info["id"]
             path = root / "raw" / (rid + ".json")
             raw = loads(path.read_bytes())
-            ms = raw["messages"]
-            sig = hashlib.sha256(
-                (
-                    dump(dict(messages=ms, tools=dump(raw["tools"]), images=raw["images"])) + "\n"
-                ).encode()
-            ).hexdigest()
+            sig = hashlib.sha256((dump(training_row(raw)) + "\n").encode()).hexdigest()
             data = status.get(rid, {})
             valid = data.get("line_key") == sig
             kind = data.get("status") if valid else "changed"
@@ -152,30 +146,7 @@ def main():
                 stats["padded"] += padded(raw)
             if kind not in ("ok", "overlength", "changed", "ValueError"):
                 raise ValueError((rid, kind))
-            if not args.keep_errors:
-                bad = set(
-                    m.get("tool_call_id")
-                    for m in ms
-                    if m["role"] == "tool" and m["content"].startswith("[Tool error]\n")
-                )
-                affected = {
-                    i
-                    for i, m in enumerate(ms)
-                    if m.get("loss") and any(c["id"] in bad for c in m.get("tool_calls", []))
-                }
-                if affected and len(affected) < len(raw["provenance"]["targets"]):
-                    stats["error_turns"] += len(affected)
-                    raw["provenance"]["observed_errors"] = [
-                        v for v in raw["provenance"]["targets"] if v["position"] in affected
-                    ]
-                    raw["provenance"]["targets"] = [
-                        v for v in raw["provenance"]["targets"] if v["position"] not in affected
-                    ]
-                    for i in affected:
-                        ms[i]["loss"] = False
-                elif affected:
-                    stats["context_only_rows"] += 1
-                    continue
+            # A tool result is an observation. Its success does not determine supervision.
             if kind == "overlength":
                 parts = split(raw, data["offsets"])
             else:
@@ -185,7 +156,7 @@ def main():
                 name = meta["id"]
                 assert name not in active
                 active.add(name)
-                if part is not raw or kind == "ValueError" or raw["provenance"].get("observed_errors"):
+                if part is not raw or kind == "ValueError":
                     atomic(
                         root / "raw" / (name + ".json"),
                         json.dumps(part, ensure_ascii=False, indent=2) + "\n",

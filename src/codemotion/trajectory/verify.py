@@ -4,12 +4,25 @@ from __future__ import annotations
 
 import argparse
 import collections
+import csv
+import hashlib
+import io
 import json
 from pathlib import Path
 
 from .capture import loads
 from .export import atomic
-from .swift import dump
+from .swift import dump, training_row
+
+
+def check_row(entry, row, line, measured):
+    """Match the readable sample to Swift input and its actual token audit."""
+    if training_row(entry) != row:
+        raise ValueError("training and raw differ")
+    if any(type(m.get("loss")) is not bool for m in row["messages"] if m["role"] == "assistant"):
+        raise ValueError("missing or non-boolean assistant loss flag")
+    if hashlib.sha256(line).hexdigest() != measured["line_key"]:
+        raise ValueError("template audit belongs to another row")
 
 
 def write_report(root, report):
@@ -24,6 +37,7 @@ def write_report(root, report):
 
 def verify(root, audit):
     report = {}
+    manifests = {}
     items = {r["id"]: r for r in map(loads, (root / ".build/sources.jsonl").open("rb"))}
     sources = {}
     all_ids = set()
@@ -33,6 +47,10 @@ def verify(root, audit):
     visited = set()
     plan = loads((audit / "fit.json").read_bytes())["full"]
     for split in ("train", "held"):
+        manifests[split] = buf = io.StringIO()
+        table = csv.writer(buf, delimiter="\t", lineterminator="\n")
+        table.writerow(("line", "raw", "item", "source", "agent", "compact_index", "images",
+                        "tokens", "supervised_tokens", "pack", "position_in_pack"))
         totals = collections.Counter()
         tokens = collections.Counter()
         keep = set()
@@ -44,6 +62,8 @@ def verify(root, audit):
             raise ValueError("packing coverage differs from template audit")
         if any(sum(status[i]["length"] for i in group) > 262144 for group in bins):
             raise ValueError("overlength pack")
+        position = {i: (pack, j) for pack, group in enumerate(bins, 1)
+                    for j, i in enumerate(group, 1)}
         with (root / "training" / f"{split}.jsonl").open("rb") as rows, (
             root / "training" / f"{split}.index"
         ).open("rb") as index:
@@ -53,7 +73,7 @@ def verify(root, audit):
                 try:
                     row = loads(line)
                     entry = loads((root / "raw" / (sample + ".json")).read_bytes())
-                    meta = entry.pop("provenance")
+                    meta = entry["provenance"]
                     ref = items[meta["item"]]
                     if (
                         ref["split"] != split
@@ -70,10 +90,8 @@ def verify(root, audit):
                     clips.add(meta["clip"])
                     keep.add(meta["source"])
                     all_agents[meta["agent"]] += 1
-                    row["tools"] = loads(row["tools"])
-                    if entry != row:
-                        raise ValueError("training and raw differ")
                     measured = status[n]
+                    check_row(entry, row, line, measured)
                     if measured["status"] != "ok" or measured["length"] > 262144:
                         raise ValueError("invalid token length")
                     for field in (
@@ -123,9 +141,12 @@ def verify(root, audit):
                             ):
                                 raise ValueError("invalid image")
                             visited.add(name)
+                    table.writerow((n + 1, f"raw/{sample}.json", meta["item"], meta["source"],
+                                    meta["agent"], meta["compact_index"], measured["images"],
+                                    measured["length"], measured["labels"], *position[n]))
                     totals["rows"] += 1
                 except Exception as exc:
-                    raise RuntimeError(f"{split} row={n} id={sample}") from exc
+                    raise RuntimeError(f"{split}.jsonl line={n + 1} raw/{sample}.json") from exc
         if (
             len(status) != totals["rows"]
             or tokens["length"] != plan[split]["tokens"]
@@ -147,6 +168,8 @@ def verify(root, audit):
         images_unique=len(visited),
         sources=len(sources),
     )
+    for split, manifest in manifests.items():
+        atomic(root / f"{split}.tsv", manifest.getvalue())
     return report
 
 

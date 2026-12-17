@@ -8,7 +8,7 @@ import random
 from pathlib import Path
 
 from .capture import loads
-from .swift import dump
+from .swift import dump, training_row
 
 
 def main():
@@ -39,7 +39,7 @@ def main():
         with path.with_suffix(".new").open("w") as out, idx.with_suffix(".idxnew").open("w") as audit:
             for ident in ids:
                 raw = loads((root / "raw" / (ident + ".json")).read_bytes())
-                meta = raw.pop("provenance")
+                meta = raw["provenance"]
                 assert key == meta["split"] and ident == meta["id"]
                 assert raw["messages"][-1]["role"] == "assistant"
                 assert len(raw["images"]) == sum(m["content"].count("<image>") for m in raw["messages"])
@@ -47,8 +47,7 @@ def main():
                 assert not seen.intersection(refs)
                 seen.update(refs)
                 assert len(refs) == sum(bool(m.get("loss")) for m in raw["messages"])
-                raw["tools"] = dump(raw["tools"])
-                out.write(dump(raw) + "\n")
+                out.write(dump(training_row(raw)) + "\n")
                 stats.update(
                     rows=1,
                     targets=len(refs),
