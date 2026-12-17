@@ -183,6 +183,18 @@ python3 -B verify.py restored-scene01 --video
 - dsh 于北京时间 2026-12-17 01:58:33 交付，原生 `/goal` 状态为 `completed`，预检报告共 8 个实体、7 个可见。第 125 次请求生成上下文摘要，后续输入降至 60,161 token。严格复检的帧数、帧率、分辨率和时长均匹配。146 次模型请求全部 HTTP 200，另有 421 次本地 Files 回退。原生会话 1,037 条记录，CLI 事件 1,042 条，模型响应均正常结束。
 - 以 dsh 本条已完成会话的抓包副本验证 `8c3a58a` 及后续压缩修正，工作区和原始报文保留在 `scene01`。模型与 Files 正文合计 854,774,351 字节，数据库 33,222,656 字节，未发现缺口。统计不含工作区、视频和日志。明细见 `packedscene01/dsh/deepseek-v4.1-flash/report.json`。
 
+## 第 245 行的完整白模
+
+第二组对照固定使用 `v8d/h4/items.jsonl` 第 245 行，ID 为 `v8d_5df07784548d40a638e7`。原片为 1006×720、143 帧、25 fps、5.72 秒。运行时开启 `--storage compact`。下列成片均已用解码帧数和 0.25 秒时长容差独立复核，分辨率、帧数、帧率和时长与原片一致。
+
+| 目录 | 模型请求 | 原生轨迹 | 报文压缩比 | 完整归档大小 |
+|---|---:|---|---:|---:|
+| `v2scene02/opencode-v2` | 106 | 106 条消息、237 个 part、11,702 条服务事件 | 42.16 倍 | 49,172,536 字节 |
+| `scene02/dsh` | 116 | 860 条记录、865 条事件 | 30.92 倍 | 212,763,359 字节 |
+| `scene02/opencode`（历史 1.x） | 77 | 77 条消息、306 个 part | 24.98 倍 | 156,948,476 字节 |
+
+OpenCode 2.5.1 的内置目标 ID 为 `b2ff30f1-3812-4fc2-aa18-8b5cffd40b2d`，状态 `complete`。第一步 read 读取了 `media2threejs/SKILL.md`。dsh 的原生目标状态为 `completed`，另有 326 个本地 Files 请求。三份已完成工作区的报文无缺口，已独立恢复并逐文件比对。核验报告在 `archive-v2scene02/opencode-v2.json` 与 `archive-scene02/{dsh,opencode}.json`。
+
 ## Codex 网关中断和心跳
 
 在 H4 通过旧镜像 `33e4018d` 及本地 HTTP 服务核对 Responses 客户端行为。`test_gateway.py` 对齐网关 `with_heartbeats` 的 15 秒注释心跳及 `server_error` 的序号、消息和结束方式。故障响应在 error 处结束，不追加成功事件。每条使用不同 UUID，在该条的所有请求中保持同一线程。下列结果都是离线测试，未触发在线切换。

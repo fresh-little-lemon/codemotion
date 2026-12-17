@@ -47,9 +47,18 @@ def native_session(cli, home, sid, *, path_hint=None, parent=None, children=None
                             child = (tool["state"].get("metadata") or {}).get("sessionID")
                             if child:
                                 require(child in children, f"missing OpenCode v2 child {child}")
-                loaded = any(tool["name"] == "skill" and tool["state"]["status"] == "completed"
-                             and tool["state"]["input"].get("id") == "media2threejs" for tool in tools)
-                detail = dict(path=str(path.relative_to(home)), messages=n, parts=parts, skill_loaded=loaded)
+                methods = set()
+                for tool in tools:
+                    state = tool.get("state") or {}
+                    if state.get("status") != "completed":
+                        continue
+                    args = state.get("input") or {}
+                    if tool["name"] == "skill" and args.get("id") == "media2threejs":
+                        methods.add("skill")
+                    if tool["name"] == "read" and args.get("path", "").endswith("media2threejs/SKILL.md"):
+                        methods.add("read")
+                detail = dict(path=str(path.relative_to(home)), messages=n, parts=parts,
+                              skill_loaded=bool(methods), skill_methods=sorted(methods))
                 if not parent:
                     folder = home / ".local/state/codemotion"
                     for file in (folder / (sid + ".json"), folder / (sid + ".sse")):
@@ -195,7 +204,7 @@ def check_records(trace, bodies):
     native = sessions[0]
     observed = inspect_events(cli, logs / (cli + ".stream.jsonl"), sid)
     if native.get("skill_loaded"):
-        observed["observed_skill_loads"] = ["skill"]
+        observed["observed_skill_loads"] = native["skill_methods"]
     wire = trace / (trace.name + ".jsonl")
     journal = list(rows(Path(str(wire) + ".journal.jsonl")))
     calls = [r["id"] for r in journal if r["event"] == "exchange_start"]
