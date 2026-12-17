@@ -1,0 +1,7 @@
+FROM codemotion:v8c-fps
+USER root
+ENV npm_config_registry=https://registry.npmjs.org/ npm_config_audit=false npm_config_fund=false
+RUN --mount=type=cache,target=/root/.npm npm install -g @opencode/cli@2.5.1 @vscode/ripgrep-linux-x64@1.18.0 \
+ && ln -s "$(npm root -g)/@vscode/ripgrep-linux-x64/bin/rg" /usr/local/bin/rg \
+ && opencode --version && rg --version
+USER node

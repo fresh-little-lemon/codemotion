@@ -92,7 +92,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("cli", choices=DRIVERS)
+    parser.add_argument("cli", choices=["codex", "dsh", "opencode"], help="For v2 use test_opencode2.py")
     parser.add_argument("--run", type=ident, required=True)
     args = parser.parse_args()
     args.mode, args.context = "fixture", 262144

@@ -14,6 +14,14 @@ def root_session(trace):
     return ids.pop()
 
 
+def opencode_tables(db):
+    # The pilot v2 recordings used the same directory name as v1. Resolve
+    # the on-disk schema instead of assuming it from the deployment label.
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_v2'").fetchone():
+        return "session_v2", "session_message", "session_part"
+    return "session", "message", "part"
+
+
 def session_tree(cli, home, root):
     paths, parents = {}, {}
 
@@ -46,10 +54,11 @@ def session_tree(cli, home, root):
             with path.open("rb") as fp, zstandard.ZstdDecompressor().stream_reader(fp) as reader:
                 header = json.loads(io.TextIOWrapper(reader).readline())
             bind(header["id"], header.get("parentSession"), path)
-    elif cli == "opencode":
+    elif cli in {"opencode", "opencode-v2"}:
         path = home / ".local/share/opencode/opencode.db"
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
-            for sid, parent in db.execute("SELECT id,parent_id FROM session"):
+            session, _, _ = opencode_tables(db)
+            for sid, parent in db.execute(f"SELECT id,parent_id FROM {session}"):
                 bind(sid, parent, path)
     else:
         raise ValueError(cli)

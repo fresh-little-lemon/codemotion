@@ -30,9 +30,12 @@ class Relay(socketserver.BaseRequestHandler):
                             return
                         peers[src].sendall(block)
             except (BrokenPipeError, ConnectionResetError):
-                if src is gateway:
+                # Bun may reset its socket as soon as the terminal SSE arrives.
+                # Drain the upstream HTTP trailer for resets as well as EOF.
+                try:
                     self.finish_response(gateway)
-                return
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
 
 
 if __name__ == "__main__":

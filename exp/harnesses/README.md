@@ -4,7 +4,7 @@
 
 ## 运行
 
-镜像继承 `codemotion:v8c-fps`。只需在 H4 首次构建或升级版本时执行 `bash build.sh`。构建会从公开 npm 仓库获取 CLI，镜像和构建日志都留在 H4。`check_env.py` 检查只读原片、技能、FFmpeg、预检程序、网络和 SwiftShader。`offline` 使用一个本地 HTTP 400 测试端点核验原生配置、失败记录和会话。上述两项均不向模型发请求。
+镜像继承 `codemotion:v8c-fps`。只需在 H4 首次构建或升级版本时执行 `bash build.sh`，也可单独执行 `bash build.sh opencode-v2`。构建会从公开 npm 仓库获取 CLI，镜像和构建日志都留在 H4。`check_env.py` 检查只读原片、技能、FFmpeg、预检程序、网络和 SwiftShader。`offline` 使用一个本地 HTTP 400 测试端点核验原生配置、失败记录和会话。上述两项均不向模型发请求。
 
 ```bash
 for cli in codex opencode dsh; do
@@ -15,13 +15,17 @@ done
 python3 -B verify.py offline-demo
 python3 -Bu test_opencode.py --run skill-demo
 python3 -Bu test_catalog.py --run catalog-demo
+python3 -Bu test_opencode2.py --run v2-fault-demo --stage failure
+python3 -Bu test_opencode2.py --run v2-fault-demo --stage resume
+python3 -Bu test_opencode2.py --run v2-pressure-demo --stage pressure
 ```
 
-`probe` 要求真实模型加载技能、从原片提取并查看首帧、写下视频信息。`whitebox` 使用 v8c 原版任务正文，仅调整技能路径及输出路径。默认取 `v8d/h4/items.jsonl` 第 1 行，用 `--items` 和从 1 开始的 `--row` 选择其他完整原片。对照时给三种客户端传同一行和同一批次名。每个批次内同一客户端和原片只允许新建一次。
+`probe` 要求真实模型加载技能、从原片提取并查看首帧、写下视频信息。`whitebox` 使用 v8c 任务正文，调整技能和输出路径，补充精确帧数与时长误差要求。默认取 `v8d/h4/items.jsonl` 第 1 行，用 `--items` 和从 1 开始的 `--row` 选择其他完整原片。对照时给各客户端传同一行和同一批次名。每个批次内同一客户端和原片只允许新建一次。
 
 ```bash
 python3 -Bu run.py codex --run probe-demo --mode probe --row 1
 python3 -Bu run.py codex --run scene-demo --mode whitebox --row 1
+python3 -Bu run.py --scaffold opencode-v2 --run scene-demo --mode whitebox --row 1 --storage compact
 python3 -B verify.py scene-demo --video
 ```
 
@@ -29,7 +33,7 @@ python3 -B verify.py scene-demo --video
 
 ## 可恢复的批次
 
-单条命令默认保留原始报文，批次命令默认无损压缩。每次调度指定一种 `--scaffold codex`、`--scaffold opencode` 或 `--scaffold dsh`，三者可共享批次名，分别保存状态。输入使用 v8d 的完整视频 JSONL，至少提供 `id`、`video`、`duration_s`。任务 ID 在同一清单内必须唯一。`--plan` 遍历全量清单，不启动容器。下例仅使用两条离线测试输入。
+单条命令默认保留原始报文，批次命令默认无损压缩。单条和批次都支持 `--scaffold codex`、`--scaffold opencode-v2`、`--scaffold opencode` 和 `--scaffold dsh`，可共享批次名，各自保存状态。输入使用 v8d 的完整视频 JSONL，至少提供 `id`、`video`、`duration_s`。任务 ID 在同一清单内必须唯一。`--plan` 遍历全量清单，不启动容器。下例仅使用两条离线测试输入。
 
 ```bash
 items=../../data/deepseek-v41-flash-1214/harnesses/batch01/items.jsonl
@@ -60,6 +64,7 @@ python3 -B ../v8c/wire.py restore "$db" "$base/batch-demo/restore-dsh"
 |---|---|---|
 | Codex 0.178.0 | [App Server](https://developers.openai.com/codex/app-server) 的 `thread/goal/set` 启动原生目标，`.agents/skills` | Responses，`.codex/sessions/**/rollout-*.jsonl` |
 | OpenCode 1.19.6 | `opencode run --format json --thinking --auto`，`.config/opencode/skills`。该版 run 无持久目标开关，外部交付检查失败时按 `--session` 续跑 | Chat Completions，`.local/share/opencode/opencode.db`，保留同目录数据库附属文件 |
+| OpenCode 2.5.1 | `opencode-v2` 通过私有服务的 `session.command` 和 `opencode.goal.get` 驱动原生目标，`.config/opencode/skills` | Chat Completions，原生 SQLite、服务事件流和完整会话导出 |
 | dsh 0.3.0-rc.3 | [完整 SDK](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/sdk/server/README.md) 的 `session/query` 执行 `/goal`，等待 `session.query.completed`，`.dsh/skills` | Messages，`.dsh/sessions/*/<id>/session.v4.jsonl.zstd`，读取所有 zstd 帧 |
 
 三种客户端使用同一模型 `deepseek-v4.1-flash`，H4 网关在 `127.0.0.1:18105`。默认窗口 262,144，输出 32,000，目标压缩阈值 230,144。`--context` 沿用 v8d 的上下文规则，仅用于与实际服务窗口匹配。原生压缩触发依赖各客户端的计数与检查时机。
@@ -84,6 +89,16 @@ H4 的 `dsh-files-observations.json` 统计了 `scene01` 的 421 个本地上传
 - `verify.py <批次名>` 在任务停下后读取会话 ID、原生记录、抓包日志和正文，检查会话对应、请求是否有结束记录、正文长度、技能发现和首批请求输出上限。`result` 单独记录成功或失败，`incomplete_responses` 统计未正常结束的响应。
 - 加 `--video` 用原镜像断网挂载只读原片和成片，按当前发布标准重新检查时长、实际解码帧数、画面和可解码性，另报分辨率和有理数帧率。
 - `python3 -B transcript.py probe01 opencode v8d_9b18ac5c02991f5575fd | wc -l` 可在 H4 直接读取指定会话。Codex 原样输出 JSONL，dsh 解压全部事件，OpenCode 以会话行开头，逐条输出原消息和所属的全部 part。原始数据库或回放文件保留不变。
+
+## OpenCode 2.x 原生目标
+
+OpenCode 1.19.6 的 `/doc` 共 162 条路由，`/command` 中无内置 goal，`@opencode-ai/sdk@1.19.6` 的 39 份类型声明也没有 goal。保留 `opencode` 选项以便复现 1.x。新目标工作流用 `opencode-v2`，对应独立镜像 `codemotion:harness-opencode-v2`（`d55faf5b`）。镜像安装官方 [@opencode/cli 2.5.1](https://www.npmjs.com/package/@opencode/cli/v/2.5.1) 和 ripgrep。运行时须保留同目录的 `opencode2.py` 与 `relay.py`，由入口按只读方式挂载。
+
+容器内 `opencode serve` 只监听回环地址，使用本地占位认证。任务入口用 [session.command](https://opencode.ai/docs/build/api) 发送目标，用 [原生目标插件](https://github.com/anomalyco/opencode/blob/v2.5.1/packages/core/src/plugin/goal.ts) 的 RPC 跟踪状态。内置评审会决定继续、完成、等待或暂停。插件原生目标上限 4,000 字符、最多 50 次继续；超长目标保留全文，并将文件路径交给目标插件。失败时保留目标 ID 和会话，重启后使用原生 `goal resume`。隔离环境中关闭文件监听，以免初始化卡在配置目录订阅。按 [v2 配置](https://opencode.ai/docs/compaction) 设定 262,144 输入窗口、32,000 缓冲和输出上限。评审请求也从 provider body 获得相同上限。
+
+- `v2probe01` 首次实测用了独立试验目录下的旧命名 `opencode`。7 次请求均 200，其中 2 次在 SSE 终止后提前关闭。修正中继在 TCP 重置后读取末尾的 HTTP 分块。`v2probe02` 改用正式选择器和压缩，真实目标状态 `complete`，12 次模型请求完全收尾，记录 13 条消息、26 个 part 和 433 条原生事件。
+- `v2fault01` 向本地测试服务注入 HTTP 400，观察 `active → paused`。更换容器后同一会话和目标恢复，评审先继续再完成。13 条父消息和 3 条子消息随归档恢复。`v2pressure03` 模拟输入 226,048 和 231,168 token，第三次请求为原生摘要，后续回传摘要标记并通过目标评审。
+- 原生会话表为 `session_v2`、`session_message` 和 `session_part`。额外保留 `.local/state/codemotion/<session>.sse`、同名 JSON 导出，以及 `log/opencode-v2.stream.jsonl` 中的状态变化。子任务 ID 取 `subagent` 工具的 `state.metadata.sessionID`，按 `parent_id` 关联。查询方式与 1.x 相同。
 
 ## 定位子会话
 

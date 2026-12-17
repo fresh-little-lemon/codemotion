@@ -161,4 +161,23 @@ def opencode(job, objective):
         raise ProtocolError(f"OpenCode session did not finish: {error!r}")
 
 
-DRIVERS = {"codex": codex, "opencode": opencode, "dsh": dsh}
+def opencode_v2(job, objective):
+    final = None
+    with Session(job, ["python3", "-Bu", "/opencode2.py"]) as proc:
+        proc.send({"sid": job.session, "goal": objective, "model": MODEL})
+        proc.child.stdin.close()
+        for line in proc.child.stdout:
+            proc.outlog.write(line)
+            event = json.loads(line)
+            if event["type"] == "session":
+                job.bind(event["sessionID"])
+            elif event["type"] == "goal":
+                goal = event["goal"]
+                final = goal["status"]
+                job.note("opencode_goal", goal_id=goal["id"], status=final, rounds=goal["rounds"],
+                         reason=goal.get("reason"))
+    if final != "complete":
+        raise ProtocolError(f"OpenCode goal status: {final!r}")
+
+
+DRIVERS = {"codex": codex, "opencode": opencode, "opencode-v2": opencode_v2, "dsh": dsh}

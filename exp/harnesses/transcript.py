@@ -6,7 +6,7 @@ import sqlite3
 import sys
 
 from run import DATA, DRIVERS, MODEL, ident
-from lineage import root_session, session_tree
+from lineage import opencode_tables, root_session, session_tree
 
 
 def sqlite_transcript(path, sid, sink):
@@ -16,14 +16,17 @@ def sqlite_transcript(path, sid, sink):
     with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as db:
         db.row_factory = sqlite3.Row
         db.execute("BEGIN")
-        session = db.execute("SELECT * FROM session WHERE id=?", (sid,)).fetchone()
+        sessions, messages_table, parts_table = opencode_tables(db)
+        session = db.execute(f"SELECT * FROM {sessions} WHERE id=?", (sid,)).fetchone()
         emit("session", dict(session))
-        messages = db.execute("SELECT * FROM message WHERE session_id=? ORDER BY time_created, id", (sid,))
+        order = "seq" if sessions == "session_v2" else "time_created, id"
+        messages = db.execute(f"SELECT * FROM {messages_table} WHERE session_id=? ORDER BY {order}", (sid,))
         for row in messages:
             message = dict(row)
             message["data"] = json.loads(message["data"])
             message["parts"] = []
-            parts = db.execute("SELECT * FROM part WHERE session_id=? AND message_id=? ORDER BY time_created, id",
+            order = "ordinal" if sessions == "session_v2" else "time_created, id"
+            parts = db.execute(f"SELECT * FROM {parts_table} WHERE session_id=? AND message_id=? ORDER BY {order}",
                                (sid, message["id"]))
             for part in parts:
                 message["parts"].append({**dict(part), "data": json.loads(part["data"])})
@@ -42,7 +45,7 @@ def export(root, item, cli, sink, *, list_sessions=False, session=None):
     if sid not in tree:
         raise ValueError("session is outside this root task")
     path = home / tree[sid]["path"]
-    if cli == "opencode":
+    if cli in {"opencode", "opencode-v2"}:
         sqlite_transcript(path, sid, sink)
     elif cli == "dsh":
         import zstandard

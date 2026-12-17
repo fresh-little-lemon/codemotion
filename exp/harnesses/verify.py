@@ -13,7 +13,7 @@ import sys
 from run import DATA, HERE, MODEL, ident
 from archive import Bodies, relative
 from delivery import check_video
-from lineage import session_tree
+from lineage import opencode_tables, session_tree
 
 sys.path.append(str(HERE.parents[1] / "env/v8c/libs"))
 
@@ -30,12 +30,38 @@ def require(value, message):
 
 
 def native_session(cli, home, sid, *, path_hint=None, parent=None, children=None):
-    if cli == "opencode":
+    if cli in {"opencode", "opencode-v2"}:
         path = home / ".local/share/opencode/opencode.db"
         with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as db:
-            require(db.execute("SELECT 1 FROM session WHERE id=?", (sid,)).fetchone(), "session missing")
-            n = db.execute("SELECT count(*) FROM message WHERE session_id=?", (sid,)).fetchone()[0]
-            parts = db.execute("SELECT count(*) FROM part WHERE session_id=?", (sid,)).fetchone()[0]
+            sessions, messages, parts_table = opencode_tables(db)
+            require(db.execute(f"SELECT 1 FROM {sessions} WHERE id=?", (sid,)).fetchone(), "session missing")
+            n = db.execute(f"SELECT count(*) FROM {messages} WHERE session_id=?", (sid,)).fetchone()[0]
+            parts = db.execute(f"SELECT count(*) FROM {parts_table} WHERE session_id=?", (sid,)).fetchone()[0]
+            if sessions == "session_v2":
+                require(n, "no OpenCode v2 messages")
+                tools = [json.loads(row[0]) for row in db.execute(
+                    "SELECT data FROM session_part WHERE session_id=? AND type='tool'", (sid,))]
+                if children is not None:
+                    for tool in tools:
+                        if tool.get("name") == "subagent":
+                            child = (tool["state"].get("metadata") or {}).get("sessionID")
+                            if child:
+                                require(child in children, f"missing OpenCode v2 child {child}")
+                loaded = any(tool["name"] == "skill" and tool["state"]["status"] == "completed"
+                             and tool["state"]["input"].get("id") == "media2threejs" for tool in tools)
+                detail = dict(path=str(path.relative_to(home)), messages=n, parts=parts, skill_loaded=loaded)
+                if not parent:
+                    folder = home / ".local/state/codemotion"
+                    for file in (folder / (sid + ".json"), folder / (sid + ".sse")):
+                        if file.is_file():
+                            if file.suffix == ".sse":
+                                with file.open("rb") as feed:
+                                    detail["sse_events"] = sum(line.startswith(b"data: ") for line in feed)
+                            else:
+                                data = json.loads(file.read_text())["data"]
+                                require(data["info"]["id"] == sid, "v2 session export mismatch")
+                                detail["export_messages"] = len(data["messages"])
+                return detail
             require(n and parts, "no OpenCode message parts")
             if children is not None:
                 refs = db.execute("""SELECT json_extract(data,'$.state.metadata.sessionId')
@@ -166,6 +192,8 @@ def check_records(trace, bodies):
         sessions.append({**node, **details})
     native = sessions[0]
     observed = inspect_events(cli, logs / (cli + ".stream.jsonl"), sid)
+    if native.get("skill_loaded"):
+        observed["observed_skill_loads"] = ["skill"]
     wire = trace / (trace.name + ".jsonl")
     journal = list(rows(Path(str(wire) + ".journal.jsonl")))
     calls = [r["id"] for r in journal if r["event"] == "exchange_start"]
@@ -186,7 +214,7 @@ def check_records(trace, bodies):
             incomplete += 1
             # Retain the transport failure. A terminal SSE event can nevertheless
             # prove the model completed before a CLI closed the HTTP connection.
-            marker = {"codex": b"event: response.completed", "opencode": b"[DONE]",
+            marker = {"codex": b"event: response.completed", "opencode": b"[DONE]", "opencode-v2": b"[DONE]",
                       "dsh": b"event: message_stop"}[cli]
             terminal_before_disconnect += int(marker in bodies.read(relative(r["response_body_file"])))
         if cli == "codex":
@@ -216,7 +244,7 @@ def check_records(trace, bodies):
         require(set(statuses) == {"400"} and status[-1]["event"] in {"failed", "expected_rejection"},
                 "the offline fixture should produce a captured 400")
     goal_states = [r.get("status") or r.get("reason") for r in status
-                   if r["event"] in {"codex_goal", "dsh_goal"}]
+                   if r["event"] in {"codex_goal", "dsh_goal", "opencode_goal"}]
     return dict(cli=cli, item=trace.name, mode=mode, result=status[-1]["event"],
                 goal_mode=meta["goal_mode"], native_goal_state=goal_states[-1] if goal_states else None,
                 session_id=sid, native=native, descendants=sessions[1:], **observed, calls=len(calls), routes=routes,

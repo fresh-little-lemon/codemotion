@@ -167,6 +167,8 @@ class Job:
         mount = ["-v", f"{self.ws}:{HOME}", "-v", f"{self.video}:{self.clip}:ro",
                  "-v", f"{self.goal_file}:/goal.txt:ro", "-v", f"{HERE / 'relay.py'}:/relay.py:ro",
                  "-v", f"{self.sock}:/run/whitebox.sock:ro"]
+        if self.cli == "opencode-v2":
+            mount += ["-v", f"{HERE / 'opencode2.py'}:/opencode2.py:ro"]
         env = [s for k, v in self.env.items() for s in ("-e", f"{k}={v}")]
         return ["docker", "run", "--pull", "never", "--rm", "-i", "--init", "--runtime=runc",
                 "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
@@ -213,7 +215,8 @@ class Job:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("cli", choices=DRIVERS)
+    parser.add_argument("cli", nargs="?", choices=DRIVERS)
+    parser.add_argument("--scaffold", choices=DRIVERS, help="same client selector as batch.py")
     parser.add_argument("--run", type=ident, required=True)
     parser.add_argument("--mode", choices=["offline", "probe", "whitebox"], default="whitebox")
     parser.add_argument("--items", type=Path, default=DATA / "v8d/h4/items.jsonl")
@@ -224,6 +227,11 @@ def main():
     parser.add_argument("--image-id", help=argparse.SUPPRESS)
     parser.add_argument("--resume", action="store_true", help="adopt the exact failed native session")
     args = parser.parse_args()
+    if args.cli and args.scaffold and args.cli != args.scaffold:
+        parser.error("conflicting client selectors")
+    args.cli = args.cli or args.scaffold
+    if not args.cli:
+        parser.error("select a client or pass --scaffold")
     with args.items.open() as fp:
         item = json.loads(next(line for i, line in enumerate(fp, 1) if i == args.row))
     job = Job(args, item)
