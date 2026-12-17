@@ -4,10 +4,12 @@
 
 ## 查看一条训练数据
 
+当前批次按[整条轨迹和自动压缩](WHOLE_WINDOWS.md)导出，包括真实压缩调用和普通动作。超过训练窗口的整条样本不进入本轮。
+
 H4、H5 共用同一份数据。在 CodeMotion 项目根目录执行下列命令，按训练行号查看可读 JSON。将 `split` 改为 `held` 可以查看验证集。
 
 ```bash
-d=$PWD/data/deepseek-v41-flash-1214/v8b/ms-swift-sft
+d=$PWD/data/deepseek-v41-flash-1214/v8b/ms-swift-sft-v2
 split=train
 n=1
 file=$(awk -F '\t' -v line="$n" '$1 == line { print $2; exit }' "$d/$split.tsv")
@@ -30,9 +32,9 @@ less "$d/$file"
 - `v8b_8550ed1c1ac29d3e2956` 是本次视频任务的 ID。
 - `w001` 对应 `provenance.compact_index`。每个智能体独立计数。首次压缩前为 `w000`，遇到一次 `compact_boundary` 后变为 `w001`。
 - `0001` 是这个任务导出的第 2 段轨迹。主会话和子会话共用递增序号。同一窗口内，若请求链断开或历史、工具集合变化，也可能产生多段。
-- `p01` 是该段按 Qwen4 模板实测超长后切出的第 2 部分。未切分时省略。每次切分追加一个 `p` 后缀，`provenance.parent` 记录切分前的 ID。相邻部分可能保留相同的历史，每个动作只监督一次。
+- `p01` 仅出现在旧版数据中，是该段按 Qwen4 模板实测超长后切出的第 2 部分。未切分时省略。每次切分追加一个 `p` 后缀，`provenance.parent` 记录切分前的 ID。相邻部分可能保留相同的历史，每个动作只监督一次。
 
-训练行在发布时打乱。上述例子的 `p00` 和 `p01` 在本次训练集的第 8,323 行和第 2,654 行。若要按时间审阅同一智能体，先按任务 ID 和 `provenance.agent` 筛选，再按文件名排序。
+训练行在发布时打乱。旧版例子的 `p00` 和 `p01` 在 v1 训练集的第 8,323 行和第 2,654 行。若要按时间审阅同一智能体，先按任务 ID 和 `provenance.agent` 筛选，再按文件名排序。
 
 子会话由 `provenance.agent` 标识，主会话为 `main`。客户端还可能在 `.meta.json` 中提供分工、层级和父调用，对应 `agent_type`、`spawn_depth` 和 `parent_tool_call_id`。例如 [v8f 的独立实验](../../../exp/v8f/REVIEW.md) 在 `data/deepseek-v41-flash-1214/v8f/review/live01/ms-swift-sft/raw/` 中保存了父子会话。
 
@@ -53,11 +55,11 @@ Claude Code 也可以用一次 `Workflow` 工具调用建立多个子会话。�
 1. `catalog` 按成片索引中每段素材的内容摘要关联原始视频目录，把相同来源、原始记录或原片摘要连成一组。固定种子 20261216，将 2.5% 的源视频组留给评估。
 2. `transcript` 沿用 `agent-scaffold-trajectory-export` 的会话发现、回复分块归并和工具转换思路。读取主 JSONL 与同名目录中的子会话，按 `agentId` 或子路径分组。用 `requestRef` 连接请求和客户端实际保留的回复，按 `apiBlockIndex` 归并内容。遇到 `compact_boundary` 结束当前窗口。请求链断开、历史结构或工具集合变化也会切开，最后一个窗口照常保留。
 3. `capture` 用 HTTP 的 `request-id` 定位 SQLite 中的请求和响应，按偏移解压 zstd 数据块，解析流式回复。旧版子会话缺少请求引用时，用唯一的响应消息 ID 找回原请求。无法唯一关联的子会话需要核查，发布会停止。
-4. `export` 从窗口末端完整输入恢复历史，补入末轮回答。通过消息位置和客户端块确认历史里的监督目标。服务端摘要、未被客户端采纳的请求、截断和缺少可见动作的回复均不生成独立标签。压缩后的摘要可作为新窗口的条件。
+4. `export` 从窗口末端完整输入恢复历史，补入末轮回答。通过消息位置和客户端块确认历史里的监督目标。`compact` 通过会话里实际插入的摘要找到对应 HTTP 请求，单独监督这一次摘要输出。未被采纳、截断和缺少可见动作的回复不生成标签。压缩后的摘要可作为新窗口的条件。
 5. `swift` 按调用 ID 配对工具回执，按实际顺序提取图片。所有助手消息都显式写入布尔值 `loss`。参与监督的回复包含思考、正文和工具调用。即使工具返回错误，发起调用和后续纠错的助手回复也照常监督。工具回执、用户消息、系统输入、视觉输入和重复历史只提供上下文。
-6. 用训练镜像内的 Qwen4 模板计算实际长度。超长时 `refine` 保留系统和开场指令，按完整动作边界分段。重叠历史关闭监督。极端长宽比图片保留原文件，另存短边补白副本。`verify` 逐行检查监督目标唯一性、配对、原图路径、模板长度、打包索引覆盖及原片隔离。
+6. 用训练镜像内的 Qwen4 模板计算实际长度。v2 将超过 262,144 token 的样本整行排除。极端长宽比图片保留原文件，另存短边补白副本。`verify` 逐行检查监督目标唯一性、配对、原图路径、模板长度、打包索引覆盖及原片隔离。
 
-## 在新数据目录重新构建
+## 构建普通请求中间数据
 
 以下命令会写入选定批次的 `ms-swift-sft`。训练运行时保持该批次不变。导出端使用 Linux、Python 3.10+ 和 [requirements.txt](requirements.txt)。H4 的依赖在 `env/trajectory`。训练端见 [H5 训练说明](../../../exp/qwen4-sft/README.md)。
 
@@ -73,6 +75,10 @@ python3 -m codemotion.trajectory.catalog "$batch" "$catalog"
 python3 -m codemotion.trajectory.export "$batch" --workers 40
 python3 -m codemotion.trajectory.publish "$d"
 ```
+
+需要同时导出摘要时，从此处切换到 [v2 操作步骤](WHOLE_WINDOWS.md#在新目录重建)，将刚导出的目录指定为 `src`。下文仅供复查 v1 的拆分结果。
+
+## 历史 v1 导出复现
 
 在 H5 上执行下一段。导出有问题时先核对 `.build/receipts/<id>.json`。可以用 `export --only ids.txt --force` 只重建指定任务，再发布。使用同一项目绝对路径，重新登录时重新设置上面的环境变量。
 
@@ -99,7 +105,7 @@ Q4_TAG=$Q4_TAG bash "$q/prep.sh" fit --probe-visual
 python3 -m codemotion.trajectory.verify "$d" "$q/runs/$Q4_TAG"
 ```
 
-## v8b 实测
+## v8b 的 v1 实测
 
 2026-12-17 的导出覆盖 2,953 条已完成会话，关联 2,681 个来源组。数据选择采用可恢复轨迹的成功会话，未额外要求成片逐帧对齐或每个 HTTP 报文都完整。11,869 个早期回复从同链后续请求核对恢复。6,387 次压缩边界由会话记录给出。该批没有独立子会话。另用 H4 原生 Claude Code 的[真实并行复核任务](../../../exp/v8f/REVIEW.md)验收，主会话及三个子会话分别对应 2、1、1、1 个监督目标，未混入训练集。
 
