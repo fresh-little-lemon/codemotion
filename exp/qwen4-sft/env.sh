@@ -4,14 +4,14 @@ set -euo pipefail
 umask 077
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 root=$(cd "$here/../.." && pwd -P)
-data=${Q4_DATA:-$root/data/deepseek-v41-flash-1214/v8b/ms-swift-sft/training}
+data=${Q4_DATA:-$root/data/deepseek-v41-flash-1214/v8b/ms-swift-sft-v2/training}
 model=${Q4_MODEL:-/data/data1/lwm_workspace/public/models/Qwen4-35B-A3B}
 out=${Q4_OUTPUT:-$root/output/v8b}
 image=lwm-swift:qwen4-validated-deps-261208
 overlay=$here/.private/infra
 site=/usr/local/lib/python3.12/site-packages
 cache=$here/cache
-tag=${Q4_TAG:-v8b-tools}
+tag=${Q4_TAG:-v8b-v2}
 [[ $tag =~ ^[[:alnum:]][[:alnum:]_.-]*$ ]] || { echo "invalid Q4_TAG" >&2; exit 2; }
 work=$here/runs/$tag
 mkdir -p "$work" "$cache"/{cuda,extensions,triton,fi,tl,modules,hf,ms,xdg}

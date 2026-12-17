@@ -23,6 +23,7 @@
 | 2.1.310 | `-p "/goal …"` | 0 / 49 | 0 | 0 | 0 | 28 分 24 秒 |
 | 2.1.351 | 普通 `-p` | 85 / 112 | 1 | 3 | 0 | 80 分 39 秒 |
 | 2.1.351 | `-p "/goal …"` | 0 / 34 | 0 | 0 | 0 | 11 分 21 秒 |
+| 2.1.351 | 普通 `-p` 加 Stop hook | 68 / 88 | 1 | 5 | 5 | 247 分 42 秒 |
 
 一次工作流可以派出多名助手。两条普通会话的主智能体后来分别对自己的工作流调用 `TaskStop`，日志是 `stopped`，工作流日志只有启动事件。2.1.351 的普通会话中间发生一次自动压缩。2.1.351 的 `/goal` 最后一次目标判断约 33.2 秒时发生客户端断开，未收到完整的流结束标志，CLI 仍返回成功。记录退出码、完整目标判断和子任务结果时需要分别计数。
 
@@ -37,7 +38,7 @@
 ### 附加诊断
 
 - 保留 `/goal`，在用户任务里明确要求两路委派时启动了 2 个 Agent。主会话进入后台等待约 603 秒后，两个任务都被标记为已停止。单独提示允许委派时启动 1 个 Agent，主会话后来发出停止调用。两组只用于测试接口。
-- 普通 `-p` 加原生 `Stop` prompt hook，可以让 Claude Code 自己附上 Ultracode 指令，保留单独的完成判断。两个版本的隔离测试都复现了第一次判断未达标、模型继续、第二次判断通过的过程。对照脚本只在 `--route stop` 下设置 900 秒判断超时和 `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0`，避免后台等待到 10 分钟时被客户端截断。这一组另有真实试验，未改变生产设置。
+- 普通 `-p` 加原生 `Stop` prompt hook，可以让 Claude Code 自己附上 Ultracode 指令，保留单独的完成判断。两个版本的隔离测试都复现了第一次判断未达标、模型继续、第二次判断通过的过程。对照脚本只在 `--route stop` 下设置 900 秒判断超时和 `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0`，避免后台等待到 10 分钟时被客户端截断。真实试验的工作流最终收到 5 个结果。总计 388 次请求，主会话 88 次，其他工作请求 297 次，完成判断 3 次。导出复核共 14 行，其中主会话 5 行、5 个子会话合计 9 行，382 个有效监督目标。该测试独立保存在实验目录。
 - [Anthropic 的工作流说明](https://code.claude.com/docs/en/workflows#let-claude-decide-with-ultracode)区分思考强度和自主委派。[目标检查](https://code.claude.com/docs/en/goal)使用会话级 Stop hook。普通入口可以单独配置[完成判断](https://code.claude.com/docs/en/hooks#prompt-based-hooks)。[后台等待规则](https://code.claude.com/docs/en/headless#background-tasks-at-exit)说明何时会丢弃未完成的结果。
 
 ## 查看真实样例

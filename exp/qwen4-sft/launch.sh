@@ -15,7 +15,8 @@ from pathlib import Path
 
 stage, data = sys.argv[1:]
 plan = json.loads(Path("fit.json").read_text())
-for split, source in plan["sources"].items():
+for split in ("train",):
+    source = plan["sources"][split]
     path = (Path(data) / f"{split}.jsonl").resolve()
     st = path.stat()
     if source != dict(path=str(path), size=st.st_size, mtime_ns=st.st_mtime_ns):
@@ -30,7 +31,8 @@ for split, source in plan["sources"].items():
 print(plan[stage]["global_batch_size"])
 PY
 )
-mount_overlay base_fullj.py swift/megatron/trainers/base.py
+python3 "$here/train_only.py" "$overlay/base_fullj.py" "$work/base_train_only.py"
+flags+=(-v "$work/base_train_only.py:$site/swift/megatron/trainers/base.py:ro")
 mount_overlay qwen3_next_v4.py mcore_bridge/model/gpts/qwen3_next.py
 mount_overlay q4_full.py mcore_bridge/model/gpts/qwen4_exp.py
 mount_overlay idx_v3.py mcore_bridge/model/modules/qsa_indexer.py
@@ -53,7 +55,7 @@ args=(sft --model "$model" --model_type qwen4_moe --tuner_type full --bf16 true
     --external_plugins "$here/q4_runtime.py" "$here/memory.py"
     --dataloader_num_workers 1 --dataloader_pin_memory false
     --dataloader_prefetch_factor 1 --dataloader_persistent_workers false
-    --cached_dataset "$folder/train" --cached_val_dataset "$folder/held"
+    --cached_dataset "$folder/train"
     --split_dataset_ratio 0 --dataset_num_proc 12 --dataset_shuffle false --load_from_cache_file false
     --max_length 262144 --packing true --packing_length 262144 --packing_num_proc 1
     --truncation_strategy delete --strict true --enable_thinking true --loss_scale default
@@ -66,7 +68,7 @@ args=(sft --model "$model" --model_type qwen4_moe --tuner_type full --bf16 true
     --calculate_per_token_loss true --attention_backend flash
     --lr 3e-5 --min_lr 1e-7 --weight_decay 0.01 --lr_decay_style cosine --lr_warmup_fraction "$warmup"
     --num_train_epochs 1 --seed 20261214 --save_steps "${Q4_SAVE_STEPS:-240}" --save_total_limit 2
-    --save_safetensors true --no_save_optim true --eval_steps "${Q4_EVAL_STEPS:-240}" --eval_iters -1
+    --save_safetensors true --no_save_optim true --eval_steps 0 --eval_iters 0
     --logging_steps 1 --report_to print --output_dir "$out" --add_version true)
 command=(docker run -d --name "$name" --gpus all --network host --ulimit memlock=-1 "${flags[@]}"
     -e NPROC_PER_NODE=8 -e NNODES=1 -e NODE_RANK=0 -e MASTER_ADDR=127.0.0.1 -e MASTER_PORT="$port"

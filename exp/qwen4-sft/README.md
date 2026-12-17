@@ -1,75 +1,66 @@
 # H5 上的 Qwen4-35B-A3B 全参 SFT
 
-在项目目录的 `exp/qwen4-sft` 下操作。使用镜像 `lwm-swift:qwen4-validated-deps-261208`，H5 镜像 ID 前缀为 `29619209b00c`。私有模板和框架补丁由管理员放在 `.private/infra/`，文件名及容器挂载位置见 [env.sh](env.sh) 和 [launch.sh](launch.sh)。Git 中不包含这些文件、数据、缓存、日志或模型。
+在 H4/H5 共享目录 `/data/data1/lwm_workspace/gsy/codemotion` 工作。训练在 H5 上执行，H4 可读取权重和独立留出集。v2 使用 [整条轨迹和压缩分支](../../src/codemotion/trajectory/WHOLE_WINDOWS.md)，原训练记录保留。
 
-## 准备训练数据
+## 正在运行的实验
 
-默认读取项目下 `data/deepseek-v41-flash-1214/v8b/ms-swift-sft/training/{train,held}.jsonl`。上游按源视频隔离两组数据。每行包含 `messages`、序列化为 JSON 字符串的 `tools` 及按 `<image>` 顺序排列的绝对路径 `images`。助手消息带布尔值 `loss`。有思考时将正文写在 `content` 开头的 `<think>…</think>` 内。工具参数用 JSON 字符串，工具回执和图片顺序与调用顺序一致。
+| 项目 | v2 实际值 |
+| --- | --- |
+| 实验 | [v2-20261217-161448](https://swanlab.cn/@3d-code-gen-cogevol/codemotion/runs/0zmpbp8p)，2026-12-17 16:14 北京时间启动 |
+| 容器 | `codemotion-q4-v8b-v2-full-20261217T081424Z`，镜像 `lwm-swift:qwen4-validated-deps-261208`，ID 前缀 `29619209b00c` |
+| 数据 | `data/deepseek-v41-flash-1214/v8b/ms-swift-sft-v2/` |
+| 控制文件与日志 | `exp/qwen4-sft/runs/v8b-v2/` |
+| 权重与日志 | `output/v8b/v2-20261217-161448/` |
+| 基座 | `/data/data1/lwm_workspace/public/models/Qwen4-35B-A3B`，从原权重开始 |
+| 参数范围 | BF16，全量语言模型训练，冻结视觉塔、对齐层和常驻 CPU 的 n-gram 表，关闭 MTP |
+| 并行 | 8×H800，TP 8、EP 8、PP 1、CP 1、DP 1，开启序列并行 |
+| 序列和打包 | 262,144 token，padding-free，13,231 条样本组成 11,985 个包，最大包 262,140 token |
+| 批量 | 微批 1，每步 5 包，每个包容纳 1 或 2 条完整样本，共 1 轮 2,397 步 |
+| 优化器 | Adam，梯度裁剪 1，权重衰减 0.01，优化器状态卸载至 CPU |
+| 学习率 | 峰值 3e-5，预热 5%，余弦衰减至 1e-7 |
+| 导出 | 每 240 步及最后一步导出 safetensors，保留最近 2 份。同步保存，省略优化器状态 |
+| 评测 | 不传验证数据，`split_dataset_ratio=0`，`eval_steps=0`，`eval_iters=0`。319 条留出数据供 H4 单独使用 |
 
-```bash
-export Q4_TAG=v8b-tools
-export Q4_WORKERS=16
-bash prep.sh audit train held
-bash prep.sh fit
-bash launch.sh probe --dry-run
-bash launch.sh full --dry-run
-```
-
-- `Q4_DATA` 可覆盖数据目录。准备阶段仅开放驱动库，GPU 不可见。每个阶段的日志和退出码保存在 `runs/$Q4_TAG/`。
-- `audit` 逐行按训练模板完整展开图片、工具和历史回复，检查全部标签位置、思考正文、工具控制符和图片网格。报告为 `{train,held}.audit.jsonl` 和 `{train,held}.summary.json`。行号 `row` 从 0 起，结果按进程完成顺序写入。`length` 是完整 token 数。`offsets` 为模板附加系统提示之后各消息的起点和最后的结束位置。
-- `fit` 会对含 `training/*.index` 的轨迹批次执行[缓存一致性检查](check_cache.py)。Swift 将每个工具调用展开为独立的 `tool_call`，把参数转换为对象，通过工具名称和原顺序关联回执。检查覆盖所有训练和留出行，逐一比对实际 Arrow 中的顺序、文本、工具、监督开关、图片路径和长度。
-- `status=overlength` 表示超过 262144。需要上游按消息边界拆分，确保每个原目标恰好监督一次。存在超长或错误时退出码为 1。更换标签后可用 `Q4_TAG=v8b-tools bash prep.sh audit train held --reuse-tag v8b` 复用逐字节相同且已通过的行。仅在模型、模板和图片都未变时复用。后续命令应使用新标签。
-- 小样检查可选 `Q4_TAG=sample bash prep.sh audit train held --limit 8`。正式 `fit` 要求两组全量通过。它把 Swift 处理后的行和真实长度写入 Arrow 缓存，训练加载时按需编码。每 1000 行按 Swift 原生算法拼包。为补齐全局批次，最多另拆 4 个多会话包，只在会话间切分。核对每行恰好出现一次、真实加载器索引、代表性拼包的标签和位置归零，结果在 `fit.json` 及 `{full,probe}/{train,held}.bins`。
-- [q4_runtime.py](q4_runtime.py) 为纯文本行补齐 Qwen4 位置编码要求的模态标记，并让训练和准备阶段使用相同的拼包调整。保留最近两个导出时按步数排序，历史最优指标可能对应已经轮换掉的导出。
-- 图像较多时，可以用 `bash prep.sh fit --probe-visual` 把正式训练中视觉 token 最多的一包加入压测。样本会去重并按原生算法重新装包，实际步数及视觉峰值分别见 `fit.json` 的 `probe.train.steps`、`probe.train.max_visual_tokens`，可与 `full.train.max_visual_tokens` 对照。
-
-## 启动与观察
-
-`bash launch.sh probe` 和 `bash launch.sh full` 都启动独立的后台容器，需单机分配全部 8 张 H800。两步压力测试使用最长单条及高负载拼包，结果写入 `runs/$Q4_TAG/probe/output/`。正式训练独立从底模启动，写入 `output/v8b/vX-时间戳/`。可用 `Q4_PORT` 覆盖默认端口 29877，用 `Q4_OUTPUT` 覆盖正式输出根目录。
-
-本轮采用 BF16，语言模型训练范围沿用交接配置，冻结视觉塔、对齐层和常驻 CPU 的 n-gram 表，关闭 MTP。TP8、EP8、SP，微批 1，全局累积 5 包，完整训练 1 轮。峰值学习率 3e-5，5% 预热，余弦降至 1e-7。每步写 Swift 的 `logging.jsonl`。
-
-默认每 240 步及最后一步评估并导出 safetensors，保留最近两份。可分别设置 `Q4_EVAL_STEPS` 和 `Q4_SAVE_STEPS`。训练采用同步保存。此镜像的导出路径在仅保留 safetensors 时关闭异步保存。单次导出耗时约 2 分钟，远低于 38 个完整验证步的总耗时。未保存优化器状态，导出权重可用于推理或作为新训练起点。
-
-```bash
-stage=full
-cid=$(cat "runs/$Q4_TAG/$stage/latest.cid")
-docker logs --tail 40 "$cid"
-docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' "$cid"
-```
-
-容器命令、ID、日志和退出码按启动时间写入 `runs/$Q4_TAG/$stage/`。容器返回 ID 表示已提交。训练启动后应看到两组 `packing checked` 和真实训练步数。
-
-## 本轮正式任务
-
-当前 H5 任务 `v8b-tools` 于北京时间 2026-12-17 10:14:39 从底模启动，容器为 `codemotion-q4-v8b-tools-full-20261217T021439Z`。权重及 Swift 日志在 `output/v8b/v1-20261217-101506`。9,692 条训练行拼为 8,435 包，训练 1,687 步。230 条留出行拼为 190 包，每次验证 38 步。
-
-此前的 v0 在 80 步后停用。它屏蔽了工具返回错误的助手回复，也连带屏蔽了同轮成功的并行调用。修复程序 [restore_tool_supervision.py](restore_tool_supervision.py) 根据原始目标和调用 ID 恢复训练集 18,722 轮、留出集 436 轮，重叠历史只计一次。训练监督 token 增加 42,302,073。常规[轨迹导出](../../src/codemotion/trajectory/README.md)已直接保留这些调用，新批次无需执行修复脚本。
-
-`memory.py` 让长短微批复用相同规格的锁页缓冲区，按实际张量长度复制。每个进程只为训练加载器开启一个工作进程，验证时直接读取。计时与内存记录在 `runs/v8b-tools` 下。
+## 查看进度和检查点
 
 ```bash
 cd /data/data1/lwm_workspace/gsy/codemotion/exp/qwen4-sft
-python3 -B status.py v1-20261217-101506 --tag v8b-tools
-docker logs --tail 30 "$(cat runs/v8b-tools/full/latest.cid)"
+export Q4_TAG=v8b-v2
+version=v2-20261217-161448
+python3 -B status.py "$version" --tag "$Q4_TAG"
+docker logs --tail 40 "$(cat "runs/$Q4_TAG/full/latest.cid")"
+tail -n 2 "runs/$Q4_TAG/$version.progress.jsonl"
 ```
 
-`status.py` 读取容器状态、原生日志、检查点索引和磁盘剩余量。Swift 可能重复写同一步，`step` 取最大的迭代编号，`optimizer.updated` 和 `skipped` 则分别取自 Megatron 日志。先看是否真正更新，再看 loss 和梯度。`index_matches` 检查导出索引和分片清单。导出尚未写完时该值可能为 false。单份模型按压测结果估算约 104 GiB，轮换期间要为三份模型暂留约 313 GiB。当前配置仅保留最近两份，权重未包含优化器状态，无法无损续接中断的优化器进度。
+`optimizer.updated` 是实际参数更新数，`step` 是 Swift 日志中的最大步号。启动后查看 `packing checked train 11985 13231 True`，并确认没有验证集加载记录。观察进程每分钟读取一次，只在状态变化时追加，训练退出后自动结束。若观察进程中断，使用 `python3 -B status.py "$version" --tag "$Q4_TAG" --follow` 恢复。
 
-### 本地巡检断开时的记录
+H4 读取 `output/v8b/$version/checkpoint-<步号>/`。等 `status.py` 返回的 `index_matches` 为 true，再用该检查点评测。每份权重约 104 GiB，轮换时会短暂同时存在三份。需要长期保留某一份时须在轮换前另存。导出的权重适合推理或初始化后续训练，无法恢复优化器动量。
 
-H5 正在运行 `python3 -B status.py v1-20261217-101506 --follow`，写入 `runs/v8b-tools/v1-20261217-101506.progress.jsonl`。启动时固定训练容器 ID，看到步数、验证、导出分片、上传状态或异常变化才追加，训练退出后自动结束。脚本只看训练状态，不读取密钥，不向训练进程发送信号。记录文件有独占锁，查看时直接用 `tail`。
+## 重新准备和启动
 
-### SwanLab
+数据准备请使用[当前导出流程](../../src/codemotion/trajectory/WHOLE_WINDOWS.md)。[compact_audit.sh](compact_audit.sh) 在 H4 上按同一镜像和模型模板进行 CPU 编码。已启动的训练标签不可覆盖。复用已有标签的完整缓存前，核对 `fit.json` 中的路径、大小、修改时间和模型配置。新数据要选新标签。
 
-[本轮私有实验](https://swanlab.cn/@3d-code-gen-cogevol/codemotion/runs/0vsnol62) 由独立的 `cm-metrics-v1-20261217-101506` 上传。训练容器不接触 SwanLab 凭据。上传器以只读方式挂载 `~/.config/codemotion/swanlab.token`，只上报允许的配置、统计和指标，关掉终端转发与环境探测。SwanLab 端的汇总值可与 `logging.jsonl` 相互核对。
+```bash
+cd /data/data1/lwm_workspace/gsy/codemotion/exp/qwen4-sft
+export Q4_TAG=${NEW_RUN_ID:?use the prepared run tag}
+export Q4_DATA=${NEW_TRAINING_DIR:?use the measured training directory}
+bash launch.sh full --dry-run
+bash launch.sh full
+```
 
-新任务在产生 `args.json` 后执行 `Q4_TAG=<任务标签> bash metrics.sh <Swift版本目录名>` 一次。状态保存在 `runs/<任务标签>/swanlab-<版本>/`。上传容器退出后，检查 `docker logs --tail 30 cm-metrics-<版本>`，再用 `docker start cm-metrics-<版本>` 按持久化实验 ID 恢复。`sent.json` 只记录本地交给 SDK 的进度，远端到账情况以项目页面为准。训练容器遭系统强制终止时可能来不及写退出码，此时用 `status.py` 核实训练状态。
+`launch.sh` 校验训练缓存和完整包索引。私有模板和框架适配文件由管理员放在 `.private/infra/`，挂载位置见 [env.sh](env.sh)。[train_only.py](train_only.py) 生成本轮独立副本，使旧适配层在没有验证集时只检查训练包。启动命令、CID 和原始日志在 `runs/$Q4_TAG/full/`。新训练由 ms-swift 自动分配 `vX-时间戳` 版本号。
 
-## 压力测试与数据核查
+## SwanLab
 
-正式训练之前，用 4 条真实训练样本组成 3 个压力测试包并执行 3 次参数更新，另用 1 个留出包验证。压测的验证损失为 0.75459933，25 个模型分片完整导出，退出码为 0。仅清除压测权重，保留 `runs/diag-visual-plan/probe/` 日志。正式版本从原始基座独立启动，学习率从预热起点逐步升至 3e-5。
+本轮用独立上传容器 `cm-metrics-v2-20261217-161448`。新的训练出现 `args.json` 后执行一次 `bash metrics.sh <版本名>`。私有凭据仅以只读文件挂入上传容器，训练容器不接触凭据。远端日志只包含训练设置、启动和检查点事件、每步数值。Swift 原始日志可能带有样本正文，因此保留在服务器。
 
-2026-12-17 的真实数据 CPU 诊断覆盖了长度 262124 的单条、含 111993 个视觉 token 的单条及 262106 的双会话包。三包经过缓存加载和逐 token 标签、位置边界检查，见 H5 `runs/diag-visual-plan/diag.log`。另有 3 行共 5 张极窄图片触发长宽比限制。独立副本保留原图像素，将短边居中补白到 32 像素，均通过检查，见 `runs/diag-ratio/diag.log`。正式输入和图片由数据准备流程单独处理。
+- `train` 记录 loss、梯度范数、学习率、MoE 辅助损失、进度和优化器更新标记。
+- `throughput` 和 `data` 按完整微批统计 token、监督 token、图片、样本数和当前步执行时间。TP 8 的八份日志对应同一批，使用 rank 0 计数一次。
+- `timing` 记录前向、反向、视觉编码、梯度同步、数据获取和优化器耗时。视觉编码位于前向内部，不能直接相加。
+- `system` 包含 Swift 的显存和累计平均步时。原生系统监控每 15 秒采集硬件数据。上传容器与训练容器分离，进程级统计不能直接解释为训练进程开销。
 
-2026-12-17 在 H5 仅用 CPU 合成样本验证了图文与纯文本混合、空思考、屏蔽回复、工具调用、增量复查和 268320 token 超长报告。合成训练与留出集分别为 17、9 行，拼包由 4、1 调整为各 5 包。两步测试集的单条为 201320 token，三条拼包为 221560 token。已用镜像内参数解析器核对全部启动参数和保留顺序。初始纯文本位置编码报错及修复复测在 H5 的 `.private/load/fit.log`、`.private/load/fit2.log`，参数和增量测试在同目录 `parser.log`、`reuse2.log`。这些检查不覆盖正式数据、GPU 前后向或导出。
+`swanlab-<版本>/sent.json` 记录 SDK 收到的步数。可用 [swan_verify.py](swan_verify.py) 只读确认云端日志和标量序列，不打印日志正文或凭据。v1 的上传器关闭了终端和硬件采集，云端只有 7 条自定义序列。v2 已读回首两步的 25 条自定义序列、原生系统指标和 INFO 日志。
+
+## 训练记录
+
+v0 结束于 80 步。v1 恢复了包括失败工具和并行调用在内的 19,158 个监督目标，按要求在第 51 次更新后停止，未发生显存溢出。v2 延续原有效工具监督，合并重复前缀并加入摘要目标。详细数据和方法见 [模板审核](COMPACT_AUDIT.md)、[内存分析](MEMORY.md) 和 [性能分析](PERFORMANCE.md)。
