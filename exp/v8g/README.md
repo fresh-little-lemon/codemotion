@@ -10,7 +10,41 @@
 - 上限与目标并发同为 256。清单从第 1 条开始交替分到 H4 的 18116 与 18115 两个图片缓存网关，各 750 条。启动前检查 8 个引擎 rank、每卡 128 GiB HiCache、网关和实际容器配置。
 - 从第 1 条开始每 32 条完整留样一次，合计 47 条。保留工作区、原始请求索引及可无损恢复的压缩报文。其余任务保留最近 3 次成功调用和异常记录，完成后按 v8f 规则保留输出视频及调度状态。未完成任务保持可恢复。
 
-## v8f 自然结束后交班
+## 持续供数和独占测量
+
+在 H4 的本目录运行。一次性交班与循环控制器共用一把锁，同一时间只能存在一个。迁移到循环前，先确认旧交班入口已退出，且没有独立 v8g 批次。
+
+```bash
+d=../../data/deepseek-v41-flash-1214/v8g
+python3 -Bu cycle.py status
+umask 077
+nohup python3 -Bu cycle.py run --apply --exclusive-seconds 600 >> "$d/cycle.log" 2>&1 </dev/null &
+```
+
+`status` 只读。循环接管旧 v8f 的完成检查，复用原退役逻辑，之后仅管理自己创建的 v8g 批次。每批沿用 `v8g/h4/items.jsonl`、`v8g/h4/claude_code/deepseek-v4.1-flash/batch_state.sqlite3`、`v8g_` 加 20 位十六进制后缀。监控程序每次重新打开当前状态库，并读取 `control/state.json` 的 `batch`、`epoch` 和 `repeat`。切批瞬间目录会短暂不存在，统计不同批次时分别重置计数差。
+
+### 测单请求
+
+首批和每次换批都会等待本批以外的调优请求完成。确认四个网关没有在飞请求、八个引擎 rank 没有运行或排队请求，才原子写入 `$d/control/exclusive.json`。它包含 `id`（32 位十六进制）、`batch`、`epoch`、`repeat`、`ready_at` 和 `phase=exclusive`。收到新窗口时，指定的测试进程使用同一个 ID 认领和释放。
+
+```bash
+id=$(python3 -Bc 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$d/control/exclusive.json")
+python3 -Bu cycle.py claim --id "$id"
+# 认领成功后运行单请求试验。测试结束或出错都需释放原 ID。
+python3 -Bu cycle.py release --id "$id"
+```
+
+在测试程序中用 `finally` 释放。超时只对无人认领的窗口生效，默认值 0 表示一直等待。认领后仅接受匹配 ID 的释放命令。若测试进程退出，管理员可检查现场后手工释放同一 ID。控制器再次等待引擎空闲才结束窗口，回执放在 `control/windows/<id>.json`。控制器只管理本批派发，无法阻止其他独立客户端自行向 API 发请求。
+
+### 暂停、恢复与数据轮换
+
+`python3 -Bu cycle.py pause` 停止派发新任务，保留已有容器。`python3 -Bu cycle.py resume` 解除人工暂停。数据盘低于 1,024 GiB、Docker 所在文件系统低于 50 GiB、主机出现其他 GPU 计算进程、引擎未就绪或缓存网关不可用时，新任务也会暂停，恢复正常后继续。保留原来的 256 并发目标，按启动间隔逐个派发。控制器中断时，重新执行原循环命令即可继续。同一条任务从原来的工作区恢复。任务被标为 blocked 时先排查原因，控制器不会越过失败任务清理数据。
+
+批次从 `batch-000001` 开始。第一轮排除 v8a 至 v8f 已用切片，在本轮内按完整文件标识去重。每批最多 1,500 条，末批尽量保留至少 256 条。全部候选用完后才以新随机顺序开始下一轮，`epoch` 加一且 `repeat=true`，比较吞吐时单列重复素材。
+
+`cycle.log` 记录交班与健康状态，`h4-run.log` 记录当前白模任务。整批完成后，仅在独占锁、容器与挂载检查、所属标识、清单和任务库逐项匹配后，将活动目录原子改名到 `history/<batch>/h4/`。保留原清单、状态库、任务索引、批次日志及标有事故证据的轨迹。清理范围只含该批成功完成的调优 ID 及对应工作目录和生成物。归档根目录另有 `done.json`、`retired.json` 和 `h4-run.log`。脚本不轮换训练数据。
+
+## 一次性交班（与循环二选一）
 
 在 H4 的工作目录执行。默认只读，返回 `phase`、旧任务数、活跃尝试、相关容器数、管理器与抓包进程锁、已有交班进程 PID。检查不会创建守护任务。
 

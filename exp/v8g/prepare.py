@@ -32,9 +32,14 @@ def prior():
     return {x["lwm_clip_id"] for x in previous}
 
 
-def validate(rows):
-    assert len(rows) == len({r["id"] for r in rows}) == len({r["lwm_clip_id"] for r in rows}) == 1500
-    assert len({Path(r["video"]).parent for r in rows}) == len(rows)
+def validate(rows, *, cycle=False):
+    count = len(rows)
+    if not 0 < count <= 1500 or (not cycle and count != 1500):
+        raise ValueError("expected a complete trial list")
+    if count != len({r["id"] for r in rows}) or count != len({r["lwm_clip_id"] for r in rows}):
+        raise ValueError("duplicate input clip")
+    if not cycle and len({Path(r["video"]).parent for r in rows}) != count:
+        raise ValueError("initial batch must use distinct shards")
     assert prior().isdisjoint(r["lwm_clip_id"] for r in rows)
     assert all(
         r["id"] == "v8g_" + r["lwm_clip_id"][:20]
@@ -79,6 +84,10 @@ def prepare():
         if len(files) == 1500:
             break
     assert len(files) == 1500
+    write_manifest(files, manifest)
+
+
+def write_manifest(files, manifest, *, cycle=False):
     probe = """import json,sys,subprocess,concurrent.futures
 def get(p):
  return json.loads(subprocess.check_output(['ffprobe','-v','error','-select_streams','v:0','-show_entries','stream=duration,nb_frames,avg_frame_rate','-of','json',p]))['streams'][0]
@@ -110,7 +119,7 @@ with concurrent.futures.ThreadPoolExecutor(8) as pool:print(json.dumps(list(pool
         )
     )
     rows = []
-    for p, m in zip(files, meta):
+    for p, m in zip(files, meta, strict=True):
         duration = float(m["duration"])
         rows.append(
             dict(
@@ -126,7 +135,7 @@ with concurrent.futures.ThreadPoolExecutor(8) as pool:print(json.dumps(list(pool
                 bytes=p.stat().st_size,
             )
         )
-    validate(rows)
+    validate(rows, cycle=cycle)
     # Publish a complete file or leave the first writer's manifest intact.
     tmp = manifest.with_name(f".items-{os.getpid()}.tmp")
     with tmp.open("x") as f:

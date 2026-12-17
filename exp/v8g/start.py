@@ -117,7 +117,7 @@ def wire_watch(base, keep):
             thread.join()
 
 
-def run(action):
+def run(action, controller=None):
     if socket.gethostname().lower() != "gpu05-h05-3u-1a":
         raise SystemExit("v8g runs on H4 only")
     os.umask(0o077)
@@ -134,7 +134,7 @@ def run(action):
         raise RuntimeError("wire compactor unavailable")
 
     rows = records(manifest)
-    validate(rows)
+    validate(rows, cycle=controller is not None)
     keep = [r["id"] for r in rows[::32]]
     assignment = gateway_map(rows)
     cfg = json.loads((runner / "h4.json").read_text())
@@ -187,6 +187,17 @@ def run(action):
         ready()
         if action == "check":
             return
+        import handoff
+
+        owner = handoff.lock_owner(handoff.CLAIM)
+        if controller is not None:
+            if owner != [controller] or os.getppid() != controller:
+                raise RuntimeError("unexpected cycle controller")
+            import dispatch
+
+            dispatch.install(controller)
+        elif owner or (out.parent / "control/state.json").exists():
+            raise RuntimeError("cycle owns v8g; resume through cycle.py")
         layout.root.mkdir(parents=True, exist_ok=True)
         route_captures(assignment)
         with wire_watch(layout.root, keep):
@@ -196,4 +207,6 @@ def run(action):
 if __name__ == "__main__":
     parse = argparse.ArgumentParser(description=__doc__)
     parse.add_argument("action", choices=("plan", "check", "run"))
-    run(parse.parse_args().action)
+    parse.add_argument("--cycle-owner", type=int)
+    args = parse.parse_args()
+    run(args.action, args.cycle_owner)
