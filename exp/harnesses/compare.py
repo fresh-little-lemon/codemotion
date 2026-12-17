@@ -11,11 +11,14 @@ from pathlib import Path
 from run import DATA, MODEL, ident
 
 
-def read_sources(folder, item):
+def read_sources(folder, item, *, v2_run=None):
     streams = []
     origin = None
-    for cli in ("codex", "opencode", "dsh"):
-        root = folder / cli / MODEL
+    sources = [(folder, cli) for cli in ("codex", "opencode", "dsh")]
+    if v2_run:
+        sources.append((folder.parent / v2_run, "opencode-v2"))
+    for directory, cli in sources:
+        root = directory / cli / MODEL
         logs = root / "trace" / item / "log"
         event = json.loads((logs / "status.jsonl").read_text().splitlines()[-1])
         if event["event"] != "delivered":
@@ -116,8 +119,11 @@ def video(files, source, folder):
     if width % 2 or height % 2:
         raise ValueError("Expected even dimensions")
     include_claude = "claude" in streams
+    include_v2 = "opencode-v2" in streams
+    if include_v2 and not include_claude:
+        raise ValueError("The six-view layout requires --claude-run")
     columns = 3 if include_claude else 2
-    suffix = "-with-claude.mp4" if include_claude else ".mp4"
+    suffix = "-all.mp4" if include_v2 else ("-with-claude.mp4" if include_claude else ".mp4")
     dest = folder / "comparison" / (source["id"] + suffix)
     dest.parent.mkdir(mode=0o700, exist_ok=True)
     if dest.exists():
@@ -133,9 +139,15 @@ def video(files, source, folder):
         ]
         for label, _ in files:
             args += ["-threads", "1", "-i", f"/{label}.mp4"]
-        captions = ["Reference", "Codex", "OpenCode", "dsh"] + (
-            ["Claude Code"] if include_claude else []
-        )
+        names = {
+            "original": "Reference",
+            "codex": "Codex",
+            "opencode": "OpenCode 1",
+            "dsh": "dsh",
+            "claude": "Claude Code",
+            "opencode-v2": "OpenCode 2",
+        }
+        captions = [names[label] for label, _ in files]
         parts = []
         for i, caption in enumerate(captions):
             parts.append(
@@ -145,13 +157,20 @@ def video(files, source, folder):
                 f"text='{caption}':x=20:y=h-th-21:fontsize={max(18,height//29)}:fontcolor=white:"
                 f"box=1:boxcolor=black@0.7:boxborderw=9[v{i}]"
             )
-        if include_claude:
+        if include_v2:
+            # Order follows the native, legacy and reference versions, never the directory order.
+            labels = {name: i for i, (name, _) in enumerate(files)}
+            order = ["claude", "original", "codex", "opencode", "opencode-v2", "dsh"]
+            inputs = "".join(f"[v{labels[k]}]" for k in order)
+            parts.append(inputs + "xstack=inputs=6:layout=0_0|w0_0|w0+w1_0|0_h0|w0_h0|w0+w1_h0[out]")
+            captions = [names[k] for k in order]
+        elif include_claude:
             # Each client sits next to the reference, preserving the same scale in all cells.
             parts += [
                 "[v0]split=2[ref1][ref2]",
                 "[v4][ref1][v1][v2][ref2][v3]xstack=inputs=6:layout=0_0|w0_0|w0+w1_0|0_h0|w0_h0|w0+w1_h0[out]",
             ]
-            captions = ["Claude Code", "Reference", "Codex", "OpenCode", "Reference", "dsh"]
+            captions = ["Claude Code", "Reference", "Codex", "OpenCode 1", "Reference", "dsh"]
         else:
             parts.append("[v0][v1][v2][v3]xstack=inputs=4:layout=0_0|w0_0|0_h0|w0_h0[out]")
         subprocess.run(
@@ -202,10 +221,13 @@ if __name__ == "__main__":
     parser.add_argument("run", type=ident)
     parser.add_argument("item", type=ident)
     parser.add_argument("--claude-run", type=ident)
+    parser.add_argument("--v2-run", type=ident, help="add the OpenCode 2 native goal experiment")
     parser.add_argument("--host", choices=("h4", "h5"), default="h4")
     args = parser.parse_args()
     base = DATA / "harnesses" / args.run
-    files, source = read_sources(base, args.item)
+    if args.v2_run and not args.claude_run:
+        parser.error("--v2-run requires --claude-run")
+    files, source = read_sources(base, args.item, v2_run=args.v2_run)
     if args.claude_run:
         files = add_claude(files, source, args.claude_run, args.host)
     video(files, source, base)

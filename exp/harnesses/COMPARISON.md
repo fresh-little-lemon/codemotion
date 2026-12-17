@@ -32,4 +32,10 @@ python3 -B compare.py scene02 v8d_5df07784548d40a638e7 --claude-run v8d --host h
 | Claude Code | 原片 | Codex |
 | OpenCode | 原片 | dsh |
 
+加入 OpenCode 2 的原生目标任务时，使用下列命令。上排从左到右为 Claude Code、原片、Codex，下排为 OpenCode 1、OpenCode 2、dsh。
+
+```bash
+python3 -B compare.py scene02 v8d_5df07784548d40a638e7 --claude-run v8d --host h4 --v2-run v2scene02
+```
+
 Claude Code 的基准成片来自 v8d，其他结果使用更新的引擎和不同原生客户端。该对照用来检查操作、外观和触点复现，客户端性能评测需另外控制在线负载与请求时段。
