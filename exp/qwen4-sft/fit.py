@@ -130,7 +130,9 @@ def prepare(template, data, load, fingerprint, limit, batch, probe_visual=False)
         ds = load(path, len(rows[split]), cached=True)
         datasets[split] = ds.add_column("lengths", [[r["length"]] for r in rows[split]])
     full, groups = cache_and_check(template, Path("full"), rows, datasets, batch, limit)
-    if (data.parent / "raw").is_dir():
+    # Only training/ is mounted in the preparation container. The two row
+    # indexes identify trajectory exports without granting access to raw/.
+    if any((data / f"{split}.index").is_file() for split in ("train", "held")):
         for split in ("train", "held"):
             check_cache(data, Path.cwd(), split)
     selection = {

@@ -17,7 +17,7 @@ bash launch.sh full --dry-run
 
 - `Q4_DATA` 可覆盖数据目录。准备阶段仅开放驱动库，GPU 不可见。每个阶段的日志和退出码保存在 `runs/$Q4_TAG/`。
 - `audit` 逐行按训练模板完整展开图片、工具和历史回复，检查全部标签位置、思考正文、工具控制符和图片网格。报告为 `{train,held}.audit.jsonl` 和 `{train,held}.summary.json`。行号 `row` 从 0 起，结果按进程完成顺序写入。`length` 是完整 token 数。`offsets` 为模板附加系统提示之后各消息的起点和最后的结束位置。
-- `fit` 会对有 `raw/` 的批次执行[缓存一致性检查](check_cache.py)。Swift 将每个工具调用展开为独立的 `tool_call`，把参数转换为对象，通过工具名称和原顺序关联回执。检查覆盖所有训练和留出行，逐一比对实际 Arrow 中的顺序、文本、工具、监督开关、图片路径和长度。
+- `fit` 会对含 `training/*.index` 的轨迹批次执行[缓存一致性检查](check_cache.py)。Swift 将每个工具调用展开为独立的 `tool_call`，把参数转换为对象，通过工具名称和原顺序关联回执。检查覆盖所有训练和留出行，逐一比对实际 Arrow 中的顺序、文本、工具、监督开关、图片路径和长度。
 - `status=overlength` 表示超过 262144。需要上游按消息边界拆分，确保每个原目标恰好监督一次。存在超长或错误时退出码为 1。更换标签后可用 `Q4_TAG=v8b-tools bash prep.sh audit train held --reuse-tag v8b` 复用逐字节相同且已通过的行。仅在模型、模板和图片都未变时复用。后续命令应使用新标签。
 - 小样检查可选 `Q4_TAG=sample bash prep.sh audit train held --limit 8`。正式 `fit` 要求两组全量通过。它把 Swift 处理后的行和真实长度写入 Arrow 缓存，训练加载时按需编码。每 1000 行按 Swift 原生算法拼包。为补齐全局批次，最多另拆 4 个多会话包，只在会话间切分。核对每行恰好出现一次、真实加载器索引、代表性拼包的标签和位置归零，结果在 `fit.json` 及 `{full,probe}/{train,held}.bins`。
 - [q4_runtime.py](q4_runtime.py) 为纯文本行补齐 Qwen4 位置编码要求的模态标记，并让训练和准备阶段使用相同的拼包调整。保留最近两个导出时按步数排序，历史最优指标可能对应已经轮换掉的导出。
