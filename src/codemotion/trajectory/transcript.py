@@ -21,18 +21,51 @@ def streams(path):
                 yield child, child.relative_to(side).with_suffix("").as_posix()
 
 
-def lineage(path):
-    """Copy only the three run-independent fields needed to follow the delegation."""
+def workflow_parents(path):
+    """Link dynamic workflow runs to the exact tool_result of the parent transcript."""
+    parents = {}
+    with path.open("rb") as source:
+        for raw in source:
+            if b'"local_workflow"' not in raw:
+                continue
+            row = loads(raw)
+            result = row.get("toolUseResult")
+            if not isinstance(result, dict) or result.get("taskType") != "local_workflow":
+                continue
+            run = result.get("runId")
+            ids = [
+                b["tool_use_id"]
+                for b in blocks(row.get("message", {}).get("content"))
+                if b.get("type") == "tool_result" and b.get("tool_use_id")
+            ]
+            if not run or len(ids) != 1:
+                continue
+            if run in parents and parents[run] != ids[0]:
+                raise ValueError("ambiguous_workflow_parent")
+            parents[run] = ids[0]
+    return parents
+
+
+def lineage(path, parents=None):
+    """Follow native Agent calls and nested Workflow transcripts without guessing by time."""
     meta = path.with_suffix(".meta.json")
-    if not meta.is_file():
-        return {}
-    row = loads(meta.read_bytes())
+    row = loads(meta.read_bytes()) if meta.is_file() else {}
     fields = {
         "agentType": "agent_type",
         "toolUseId": "parent_tool_call_id",
         "spawnDepth": "spawn_depth",
     }
-    return {name: row[key] for key, name in fields.items() if row.get(key) is not None}
+    result = {name: row[key] for key, name in fields.items() if row.get(key) is not None}
+    if path.parent.parent.name == "workflows":
+        run = path.parent.name
+        result["workflow_run_id"] = run
+        if row.get("workflowPhase"):
+            result["workflow_phase"] = row["workflowPhase"]
+        if row.get("description"):
+            result["workflow_label"] = row["description"]
+        if parents and run in parents:
+            result["workflow_tool_call_id"] = parents[run]
+    return result
 
 
 def blocks(content):

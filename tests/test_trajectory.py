@@ -13,7 +13,7 @@ from codemotion.trajectory.catalog import group_sources
 from codemotion.trajectory.export import assemble, segment
 from codemotion.trajectory.refine import split
 from codemotion.trajectory.swift import Renderer
-from codemotion.trajectory.transcript import streams, windows
+from codemotion.trajectory.transcript import lineage, streams, windows, workflow_parents
 
 
 def text(value):
@@ -94,6 +94,31 @@ def test_sidechains_compaction_and_order(tmp_path):
     }
     assert seen == {(0, "main", ("a", "c")), (1, "main", ("d",)), (0, "other", ("b",))}
     assert next(windows(child, "subagents/agent-test"))[1][0].role == "subagents/agent-test"
+
+
+def test_nested_workflow_lineage(tmp_path):
+    main = write(
+        tmp_path / "session.jsonl",
+        [
+            event("user", toolUseResult={"taskType": "local_workflow", "runId": "wf_run"},
+                  message={"content": [{"type": "tool_result", "tool_use_id": "call_wf"}]}),
+            event("user", toolUseResult={"taskType": "local_bash", "runId": "wf_run"},
+                  message={"content": [{"type": "tool_result", "tool_use_id": "ignore"}]}),
+        ],
+    )
+    folder = tmp_path / "session/subagents/workflows/wf_run"
+    actor = write(folder / "agent-motion.jsonl", [request("m", tail=["x"]), reply("m")])
+    write(folder / "journal.jsonl", [event("started", agentId="motion")])
+    actor.with_suffix(".meta.json").write_text(
+        json.dumps(dict(agentType="general-purpose", description="motion", workflowPhase="review",
+                        spawnDepth=1))
+    )
+    assert list(streams(main)) == [(main, "main"), (actor, "subagents/workflows/wf_run/agent-motion")]
+    info = lineage(actor, workflow_parents(main))
+    assert info == dict(agent_type="general-purpose", spawn_depth=1, workflow_run_id="wf_run",
+                        workflow_phase="review", workflow_label="motion", workflow_tool_call_id="call_wf")
+    assert "parent_tool_call_id" not in info
+    assert "workflow_tool_call_id" not in lineage(actor, {"wf_else": "different"})
 
 
 def test_overlapping_request_ids_in_one_file(tmp_path):

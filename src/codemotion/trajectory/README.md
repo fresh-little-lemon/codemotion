@@ -42,6 +42,10 @@ less "$d/$file"
 | `live01-w000-0001.json` | 子会话第 33 行是智能体 ID，第 50 行是同一个父调用 ID，角色为实验设计复核 |
 | `live01-w000-0002.json`、`live01-w000-0003.json` | 另两个子会话分别负责吞吐和延迟复核 |
 
+Claude Code 也可以用一次 `Workflow` 工具调用建立多个子会话。导出器递归读取 `subagents/workflows/<run>/agent-*.jsonl`，把父会话中的 `toolUseResult.runId` 与同一条回执的 `tool_use_id` 配对。子会话的 `provenance.workflow_run_id` 和 `workflow_tool_call_id` 分别指向工作流和父工具调用，`workflow_phase`、`workflow_label` 记录阶段和分工。直接 `Agent` 委派仍使用 `parent_tool_call_id`。工作流的一次启动可以对应多个助手，每名助手又可能拆成多行。计数时按原会话和智能体 ID 去重。
+
+[真实多智能体对照](../../../exp/claude-delegation/README.md)里，`review-cabd4477-auto-plain-2.1.351-3-w000-0003.json` 和 `…-0004.json` 来自同一名助手。是否交回结果看工作流的 `journal.jsonl` 中是否有对应 `agentId` 的 `result` 及父工具的结束事件。只有工具启动或部分回复时，仍可用来排查，没有自动加入训练集。
+
 每个监督目标的原始行号、请求引用和消息 ID 保存在 `provenance.targets`。早期报文缺失时，`exchange` 可为空，此时使用同一请求链的后续完整输入和会话记录。
 
 ## 如何生成监督目标

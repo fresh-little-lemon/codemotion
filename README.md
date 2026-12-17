@@ -7,6 +7,7 @@
 - [多模态轨迹导出](src/codemotion/trajectory/README.md) 从会话和压缩抓包生成 ms-swift 样本，逐行追溯原片、工具调用和图片。
 - [Qwen4-35B-A3B 训练](exp/qwen4-sft/README.md) 在 H5 上准备 256K 拼包、启动全参训练并记录私有指标。
 - [多客户端白模实验](exp/harnesses/README.md) 在 Codex、OpenCode 和 dsh 中接入白模任务、抓包和交付检查。
+- [Claude Code 的目标检查与多智能体委派](exp/claude-delegation/README.md) 对照两个客户端版本的工作流提示、子会话和结果回收。
 - [H4 调优批次](exp/v8f/README.md) 管理 256 并发的 Claude Code 真实任务。
 - [Codex 跨会话通信](exp/codex-sessions/README.md) 演示启动、插话、排队和回执。
 

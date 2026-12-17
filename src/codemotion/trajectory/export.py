@@ -11,7 +11,7 @@ from pathlib import Path
 
 from .capture import Capture, loads
 from .swift import Renderer, dump
-from .transcript import blocks, lineage, streams, windows
+from .transcript import blocks, lineage, streams, windows, workflow_parents
 
 
 def same_assistant(a, b):
@@ -124,8 +124,12 @@ def export_job(item):
     issues = []
     seen = set()
     try:
-        for path, actor in streams(batch / rec["transcript"]):
-            delegation = lineage(path) if actor != "main" else {}
+        main = batch / rec["transcript"]
+        parents = None
+        for path, actor in streams(main):
+            if path.parent.parent.name == "workflows" and parents is None:
+                parents = workflow_parents(main)
+            delegation = lineage(path, parents) if actor != "main" else {}
             counter = {}
             for window, chain, counter in windows(path, actor, cap, issues):
                 for row, tgt, eid, branch in segment(
