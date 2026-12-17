@@ -11,7 +11,7 @@ image=lwm-swift:qwen4-validated-deps-261208
 overlay=$here/.private/infra
 site=/usr/local/lib/python3.12/site-packages
 cache=$here/cache
-tag=${Q4_TAG:-v8b}
+tag=${Q4_TAG:-v8b-tools}
 [[ $tag =~ ^[[:alnum:]][[:alnum:]_.-]*$ ]] || { echo "invalid Q4_TAG" >&2; exit 2; }
 work=$here/runs/$tag
 mkdir -p "$work" "$cache"/{cuda,extensions,triton,fi,tl,modules,hf,ms,xdg}

@@ -2,7 +2,7 @@
 set -euo pipefail
 umask 077
 here=$(cd "$(dirname "$0")" && pwd -P)
-tag=${Q4_TAG:-v8b-final}
+tag=${Q4_TAG:-v8b-tools}
 work="$here/runs/$tag"
 model=${1:?provide the exact Swift vX-timestamp directory name}
 [[ "$model" =~ ^v[0-9]+-[0-9]+-[0-9]+$ ]]

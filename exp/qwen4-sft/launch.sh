@@ -50,7 +50,9 @@ name="codemotion-q4-$tag-$stage-$stamp"
 port=${Q4_PORT:-29877}
 args=(sft --model "$model" --model_type qwen4_moe --tuner_type full --bf16 true
     --freeze_vit true --freeze_aligner true --freeze_llm false --mtp_num_layers 0
-    --external_plugins "$here/q4_runtime.py"
+    --external_plugins "$here/q4_runtime.py" "$here/memory.py"
+    --dataloader_num_workers 1 --dataloader_pin_memory false
+    --dataloader_prefetch_factor 1 --dataloader_persistent_workers false
     --cached_dataset "$folder/train" --cached_val_dataset "$folder/held"
     --split_dataset_ratio 0 --dataset_num_proc 12 --dataset_shuffle false --load_from_cache_file false
     --max_length 262144 --packing true --packing_length 262144 --packing_num_proc 1
@@ -63,12 +65,13 @@ args=(sft --model "$model" --model_type qwen4_moe --tuner_type full --bf16 true
     --optimizer_cpu_offload true --optimizer_offload_fraction 1.0 --use_distributed_optimizer true
     --calculate_per_token_loss true --attention_backend flash
     --lr 3e-5 --min_lr 1e-7 --weight_decay 0.01 --lr_decay_style cosine --lr_warmup_fraction "$warmup"
-    --num_train_epochs 1 --seed 20261214 --save_steps 80 --save_total_limit 2
-    --save_safetensors true --no_save_optim true --eval_steps 80 --eval_iters -1
+    --num_train_epochs 1 --seed 20261214 --save_steps "${Q4_SAVE_STEPS:-240}" --save_total_limit 2
+    --save_safetensors true --no_save_optim true --eval_steps "${Q4_EVAL_STEPS:-240}" --eval_iters -1
     --logging_steps 1 --report_to print --output_dir "$out" --add_version true)
 command=(docker run -d --name "$name" --gpus all --network host --ulimit memlock=-1 "${flags[@]}"
     -e NPROC_PER_NODE=8 -e NNODES=1 -e NODE_RANK=0 -e MASTER_ADDR=127.0.0.1 -e MASTER_PORT="$port"
-    -e Q4_GBS="$batch" -e Q4_RUN="$name"
+    -e Q4_GBS="$batch" -e Q4_RUN="$name" -e Q4_UNIFORM_PINNED=1 -e Q4_TIMING=1
+    -e PYTHONPATH="$here"
     -e PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True -e NGRAM_EMBEDDING_CPU_OFFLOAD=1 -e PLE_CPU_OFFLOAD=1
     -e FLASHINFER_WORKSPACE_BASE="$cache/fi" -e TRITON_CACHE_DIR="$cache/triton"
     -e CUDA_CACHE_PATH="$cache/cuda" -e TORCH_EXTENSIONS_DIR="$cache/extensions" -e TILELANG_CACHE_DIR="$cache/tl"

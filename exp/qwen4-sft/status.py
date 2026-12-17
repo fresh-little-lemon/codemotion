@@ -187,7 +187,7 @@ def follow(out, tag):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("model", help="Swift version directory, e.g. v0-20261217-011055")
-    ap.add_argument("--tag", default="v8b-final")
+    ap.add_argument("--tag", default="v8b-tools")
     ap.add_argument(
         "--follow", action="store_true", help="record state transitions until the trainer exits"
     )
