@@ -15,7 +15,7 @@ ROOT = HERE.parents[1]
 DATA = ROOT.parents[1] / "public/dataset/lwm-test-cases/20261124"
 V8C = ROOT / "exp/v8c"
 LIBS = ROOT / "env/v8c/libs"
-PORTS = {"qwen4-raw": 23141, "qwen4-v8b-v2": 23142, "qwen4-v8b-v2-mtp": 23143}
+PORTS = {"qwen4-raw-mtp": 23141, "qwen4-v8b-mtp": 23142}
 MODEL = "Qwen4-35B-A3B"
 IMAGE = "codemotion:v8c-fps"
 HOST = "172.17.0.1"
@@ -95,6 +95,11 @@ def run(side, check=False):
     endpoint = f"http://{HOST}:{PORTS[side]}"
     model = dict(model_name=MODEL, anthropic_base_url=endpoint)
     limits(262144, 32000).apply(model, cfg)
+    # The same video stays on one cache-owning DP rank across turns, on both sides.
+    cfg["claude_env_by_item"] = {
+        name: {"ANTHROPIC_CUSTOM_HEADERS": f"X-Data-Parallel-Rank: {i % 4}"}
+        for i, name in enumerate(names)
+    }
     cfg.update(items_file=str(items), goal_file=str(V8C / "goal.txt"),
                output_dir=str(base), model_file=str(base / "model.json"),
                concurrency=len(rows), max_concurrency=len(rows),
@@ -119,11 +124,12 @@ def run(side, check=False):
     container = json.loads(subprocess.check_output(["docker", "inspect", name]))[0]
     assert container["State"]["Running"] and container["Config"]["Labels"]["codemotion.eval"] == side
     args = container["Config"]["Cmd"]
-    if side.endswith("-mtp"):
-        assert args[args.index("--speculative-algorithm") + 1] == "NEXTN"
-        assert args[args.index("--speculative-draft-model-path") + 1] == "/model"
-    else:
-        assert "--speculative-algorithm" not in args
+    assert args[args.index("--model-path") + 1] == ("/model" if side == "qwen4-raw-mtp" else "/checkpoint")
+    assert args[args.index("--speculative-algorithm") + 1] == "NEXTN"
+    assert args[args.index("--speculative-draft-model-path") + 1] == "/model"
+    assert "--enable-hierarchical-cache" in args
+    for flag in ("--tp-size", "--attn-dp-size", "--ep-size"):
+        assert args[args.index(flag) + 1] == "4"
     cli.OutputLayout = EvalLayout
     with wire_watch(base, names):
         raise SystemExit(cli.main(["--config", str(source)]))
