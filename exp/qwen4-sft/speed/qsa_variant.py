@@ -2,7 +2,6 @@
 from pathlib import Path
 import re
 import sys
-from types import ModuleType
 
 MASK = '''
         # Packed four-token blocks: one 32-key tile touches at most two bytes;
@@ -65,7 +64,7 @@ def install(module, folder, cfg, audit, emit):
     import os
     path=Path(folder)/('qsa_variant_'+os.environ.get('RANK','0')+'.py')
     path.write_text(generate(Path(module.__file__).read_text(),**cfg))
-    candidate=load(path,'qsa_variant')
+    candidate=load(path,'_codemotion_qsa_kernel')
     candidate.build_tile_index=module.build_tile_index
     candidate.build_tile_index_pair=module.build_tile_index_pair
     base=module._QSABlockSparseAttn

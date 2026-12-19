@@ -40,7 +40,10 @@ def install(trainer):
     from mcore_bridge.model.modules.kernels import qsa_kernels as kern
     import importlib
     block = importlib.import_module("mcore_bridge.model.modules.kernels.qsa_block_sparse_attn")
-    if MODE != "base":
+    if "live" in MODE.split("_"):
+        if not getattr(trainer, "_cm_qsa_active", False):
+            raise RuntimeError("Full-run plugin was not initialized")
+    elif MODE != "base":
         import accelerate_qsa
         accelerate_qsa.install(MODE, emit)
     from megatron.core.transformer.moe.moe_layer import MoELayer

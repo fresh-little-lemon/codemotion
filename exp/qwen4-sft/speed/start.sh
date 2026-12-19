@@ -18,6 +18,9 @@ name="cm-q4-$tag"
 mkdir -p "$run"
 cp "$folder/train.bins" "$run/train.bins"
 cp "$speed/bench.py" "$run/bench.py"
+if [[ "_${mode}_" == *_live_* ]]; then
+    cp "$speed/plugin.py" "$run/plugin.py"
+fi
 for file in accelerate_qsa.py bitmap.py reuse_attention.py select_exact.py muon_runtime.py tile_lists.py memory_policy.py qsa_variant.py residual_streams.py rank_locality.py; do
     if [[ -s "$speed/$file" ]]; then cp "$speed/$file" "$run/"; fi
 done
@@ -43,6 +46,8 @@ run,mode=Path(sys.argv[1]),sys.argv[2]
 args=json.loads(subprocess.check_output(['docker','inspect','--format','{{json .Config.Cmd}}','codemotion-q4-v8b-v2-full-20261217T081424Z']))
 args=args[args.index('sft'):]
 args[args.index('--output_dir')+1]=str(run/'output')
+if "live" in mode.split("_"):
+    args.insert(args.index('--dataloader_num_workers'),str(run/'plugin.py'))
 args.insert(args.index('--dataloader_num_workers'),str(run/'bench.py'))
 if "muon" in mode.split('_'):
     args[args.index("--optimizer_cpu_offload")+1]='false'
@@ -55,6 +60,16 @@ flags+=(-v "$run:$run" -w "$run")
 if [[ "_${mode}_" == *_muon_* ]]; then
   args+=(--optimizer muon --muon_fp32_matmul_prec high --muon_tp_mode blockwise)
 fi
+if [[ "_${mode}_" == *_m_* ]]; then
+  args+=(--moe_shared_expert_overlap true)
+fi
+if [[ "_${mode}_" == *_n_* ]]; then
+  args+=(--moe_permute_fusion true)
+fi
+alloc=expandable_segments:True
+if [[ "_${mode}_" == *_p_* ]]; then
+  alloc+=,pinned_use_cuda_host_register:True,pinned_num_register_threads:8,pinned_use_background_threads:True
+fi
 [[ -z $(nvidia-smi --query-compute-apps=pid --format=csv,noheader) ]] || { echo "H5 in use" >&2; exit 1; }
 cmd=(docker run -d --init --name "$name" --gpus all --network host --ulimit memlock=-1 "${flags[@]}"
     -e NPROC_PER_NODE=8 -e NNODES=1 -e NODE_RANK=0 -e MASTER_ADDR=127.0.0.1 -e MASTER_PORT=29877
@@ -62,7 +77,7 @@ cmd=(docker run -d --init --name "$name" --gpus all --network host --ulimit meml
     -e Q4_SPEED="$mode" -e Q4_STEPS="$steps" -e Q4_RESULT="$run"
     -e Q4_INDUCTOR_SEED="$cache/inductor-q4-h800"
     -e PYTHONPATH="$here:$run" -e PYTHONDONTWRITEBYTECODE=1
-    -e PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True -e NGRAM_EMBEDDING_CPU_OFFLOAD=1 -e PLE_CPU_OFFLOAD=1
+    -e PYTORCH_CUDA_ALLOC_CONF="$alloc" -e NGRAM_EMBEDDING_CPU_OFFLOAD=1 -e PLE_CPU_OFFLOAD=1
     -e FLASHINFER_WORKSPACE_BASE="$cache/fi" -e TRITON_CACHE_DIR="$cache/triton"
     -e CUDA_CACHE_PATH="$cache/cuda" -e TORCH_EXTENSIONS_DIR="$cache/extensions" -e TILELANG_CACHE_DIR="$cache/tl"
     --entrypoint bash "$image" -c '

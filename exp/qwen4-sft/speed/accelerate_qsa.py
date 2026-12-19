@@ -10,38 +10,6 @@ import torch.distributed as dist
 _ACTIVE = ContextVar("qsa_replay", default=None)
 
 
-def compact(idx, ratio):
-    return idx.unflatten(1, (-1, ratio))[:, :, 0].contiguous()
-
-
-def expand(first, ratio):
-    # Every selected full block is dense, and the only partial block is the last.
-    t, k = first.shape
-    off = torch.arange(ratio, device=first.device, dtype=first.dtype)
-    out = first.new_empty(t, k, ratio)
-    for j in range(0, t, 8192):
-        x = first[j:j+8192, :, None]
-        y = out[j:j+8192]
-        torch.add(x, off, out=y)
-        y.masked_fill_(x < 0, -1)
-    pos = torch.arange(t, device=first.device, dtype=first.dtype)
-    tail = out[:, -1]
-    tail.masked_fill_(tail > pos[:, None], -1)
-    return out.flatten(1)
-
-
-def differences(first, second, group):
-    count = (first != second).sum()
-    dist.all_reduce(count, op=dist.ReduceOp.MAX, group=group)
-    return int(count)
-
-
-def compare_ranks(first, group):
-    other = first.clone()
-    dist.broadcast(other, dist.get_global_rank(group, 0) if group is not None else 0, group=group)
-    return differences(first, other, group)
-
-
 def check(value, message, group):
     flag = torch.tensor([int(value)], device="cuda", dtype=torch.int32)
     dist.all_reduce(flag, op=dist.ReduceOp.MIN, group=group)
@@ -129,6 +97,40 @@ def agrees(tensors, group):
         del ref
     dist.all_reduce(status, op=dist.ReduceOp.MIN, group=group)
     return bool(status.item())
+
+
+def grouped_score(q, keys, cu, ratio, topk, group, emit, audit):
+    """Score once per distinct key tensor. Exact membership, no hashed equality.
+
+    A divergent pooling result can be shared by several TP members. Keep
+    every member's own keys, including every byte on the minority rank.
+    """
+    if not agrees((cu,q),group):
+        return None
+    size,rank=dist.get_world_size(group),dist.get_rank(group)
+    if size<2 or keys.ndim!=2 or keys.numel()*keys.element_size()*size>(192<<20):
+        return None
+    bank=keys.new_empty((size,*keys.shape))
+    dist.all_gather_into_tensor(bank.view(-1,keys.shape[-1]),keys.contiguous(),group=group)
+    # Every worker sees the same bank. Stop at the third distinct variant.
+    ids=[]
+    local=None
+    for i in range(size):
+        k=next((j for j in ids if identical(bank[i],bank[j])),None)
+        if k is None:
+            if len(ids)>=2:
+                return None
+            k=i
+            ids.append(i)
+        if i==rank:
+            local=k
+    choice=None
+    for k in ids:
+        candidate=parallel_score(q,bank[k],cu,ratio,topk)
+        if local==k:choice=candidate
+        del candidate
+    if audit:emit("key_groups",variants=len(ids))
+    return choice
 
 
 def pack_choices(ids, valid):
@@ -242,6 +244,10 @@ def install(mode, emit):
                 counters["split"] += 1
             else:
                 counters["tp_miss"] += 1
+                if "q" in flags:
+                    chosen = grouped_score(q, keys, cu, ratio, topk, group, emit, audit)
+                    if chosen is not None:
+                        counters["shared_variants"] = counters.get("shared_variants",0) + 1
                 if audit:
                     emit("tp_miss", **info)
         expected = None

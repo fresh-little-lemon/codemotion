@@ -31,10 +31,36 @@ for split in ("train",):
 print(plan[stage]["global_batch_size"])
 PY
 )
-python3 "$here/train_only.py" "$overlay/base_fullj.py" "$work/base_train_only.py"
-flags+=(-v "$work/base_train_only.py:$site/swift/megatron/trainers/base.py:ro")
+plugins=("$here/q4_runtime.py" "$here/memory.py")
+module_path=$here
+profile=${Q4_ACCEL:-auto}
+if [[ $profile == auto ]]; then
+    profile=off
+    if [[ ${stage} == full && ${HOSTNAME,,} == gpu06-h07-3u-1a && $model == /data/data1/lwm_workspace/public/models/Qwen4-35B-A3B ]]; then
+        profile=h800
+    fi
+fi
+if [[ $profile == h800 ]]; then
+    [[ ${HOSTNAME,,} == gpu06-h07-3u-1a && $batch == 5 ]] || { echo "H5 with global batch 5 required" >&2; exit 1; }
+    # Keep the private overlays tied to the run. The benchmark's stop/save hooks
+    # and synthetic probes never enter the production command.
+    snapshot=$(mktemp -d "$folder/accel.XXXXXXXX")
+    python3 "$here/train_only.py" "$overlay/base_fullj.py" "$snapshot/base_train_only.py"
+    python3 "$here/speed/memory_policy.py" "$snapshot/base_train_only.py" "$overlay/q4_full.py" "$snapshot"
+    cp "$here"/speed/{plugin,rank_locality,accelerate_qsa,bitmap,tile_lists,qsa_variant,select_exact,reuse_attention,residual_streams}.py "$snapshot/"
+    flags+=(-v "$snapshot/base_lean.py:$site/swift/megatron/trainers/base.py:ro"
+        -v "$snapshot/layers_lean.py:$site/mcore_bridge/model/gpts/qwen4_exp.py:ro"
+        -e Q4_RESULT="$snapshot" -e Q4_SPEED=a_b_c_d_e_f_g_h_i_j_l)
+    plugins+=("$snapshot/plugin.py")
+    module_path=$here:$snapshot
+elif [[ $profile == off ]]; then
+    python3 "$here/train_only.py" "$overlay/base_fullj.py" "$work/base_train_only.py"
+    flags+=(-v "$work/base_train_only.py:$site/swift/megatron/trainers/base.py:ro")
+    mount_overlay q4_full.py mcore_bridge/model/gpts/qwen4_exp.py
+else
+    echo 'Q4_ACCEL must be auto, h800 or off' >&2; exit 2
+fi
 mount_overlay qwen3_next_v4.py mcore_bridge/model/gpts/qwen3_next.py
-mount_overlay q4_full.py mcore_bridge/model/gpts/qwen4_exp.py
 mount_overlay idx_v3.py mcore_bridge/model/modules/qsa_indexer.py
 mount_overlay block_v3.py mcore_bridge/model/modules/kernels/qsa_block_sparse_attn.py
 mount_overlay gpt_chunk.py mcore_bridge/model/gpt_model.py
@@ -52,7 +78,7 @@ name="codemotion-q4-$tag-$stage-$stamp"
 port=${Q4_PORT:-29877}
 args=(sft --model "$model" --model_type qwen4_moe --tuner_type full --bf16 true
     --freeze_vit true --freeze_aligner true --freeze_llm false --mtp_num_layers 0
-    --external_plugins "$here/q4_runtime.py" "$here/memory.py"
+    --external_plugins "${plugins[@]}"
     --dataloader_num_workers 1 --dataloader_pin_memory false
     --dataloader_prefetch_factor 1 --dataloader_persistent_workers false
     --cached_dataset "$folder/train"
@@ -73,7 +99,7 @@ args=(sft --model "$model" --model_type qwen4_moe --tuner_type full --bf16 true
 command=(docker run -d --name "$name" --gpus all --network host --ulimit memlock=-1 "${flags[@]}"
     -e NPROC_PER_NODE=8 -e NNODES=1 -e NODE_RANK=0 -e MASTER_ADDR=127.0.0.1 -e MASTER_PORT="$port"
     -e Q4_GBS="$batch" -e Q4_RUN="$name" -e Q4_UNIFORM_PINNED=1 -e Q4_TIMING=1
-    -e PYTHONPATH="$here"
+    -e PYTHONPATH="$module_path"
     -e PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True -e NGRAM_EMBEDDING_CPU_OFFLOAD=1 -e PLE_CPU_OFFLOAD=1
     -e FLASHINFER_WORKSPACE_BASE="$cache/fi" -e TRITON_CACHE_DIR="$cache/triton"
     -e CUDA_CACHE_PATH="$cache/cuda" -e TORCH_EXTENSIONS_DIR="$cache/extensions" -e TILELANG_CACHE_DIR="$cache/tl"
