@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CodeMotion · 复刻审片</title>
+<style>
+*{box-sizing:border-box}body{background:#101316;color:#e6e9ec;margin:0;font:15px/1.62 system-ui,"Microsoft YaHei",sans-serif}
+main{max-width:1640px;margin:auto;padding:20px clamp(15px,3vw,48px) 50px}header,nav,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{padding:8px 0 22px;border-bottom:1px solid #303437;justify-content:space-between}b{font-weight:640}.logo{letter-spacing:1.2px;color:#7fddbc;font-weight:700}h1{font-size:26px;letter-spacing:1px;margin:18px 0}h2{font-size:18px;margin:24px 0 10px}
+small,.muted{color:#a4b1b9}select,button,a{cursor:pointer;font:inherit;border:1px solid #3a4247;border-radius:7px;background:#20262b;color:#edf2f5;text-decoration:none;padding:6px 14px}
+button:hover,button.on,a:hover{color:#85ecbb;background:#1c3532;border-color:#448771}button.on{font-weight:600}nav{margin:15px 0;gap:8px}video{display:block;width:100%;max-height:58vh;background:#080b0d;border-radius:8px}
+.content{display:grid;gap:34px;grid-template-columns:1.2fr 1fr}p{margin:6px 0}.status{font-size:13px;padding:3px 9px;border-radius:6px;letter-spacing:.3px;background:#3e3422;color:#ffdb94}strong{color:#88dfba}
+.wrap{overflow:auto}table{width:100%;border-collapse:collapse;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}td,th{padding:7px 12px 7px 0;border-bottom:1px solid #2b3236}th{font-weight:500;color:#a7b4bb}td:first-child,th:first-child{text-align:left}td.pos{color:#86d9b2}details{border-top:1px solid #303437;margin:24px 0 6px;padding:16px 0}summary{cursor:pointer}#events button{display:block;text-align:left;margin:5px 0;font-size:13px;line-height:1.6;padding:6px 11px}#events small{display:block}#meta{font-size:13px}option{color:#fff}#errors{color:#ffc38a}.mini{font-size:13px}#case{min-width:230px}
+@media(max-width:830px){.content{grid-template-columns:1fr;gap:0}body{font-size:14px}main{padding:14px}h1{font-size:21px}select{max-width:100%}nav{gap:6px}button,a{padding:6px 10px}video{max-height:62vh}}
+</style>
+<main>
+<header><div class="row"><span class="logo">CODEMOTION</span><span>复刻审片</span><small>H4 · DeepSeek V4.1 Flash 1214</small></div><small id="time"></small></header>
+<nav><select id="case" aria-label="选择对照视频"></select><button id="prev">上一条</button><button id="next">下一条</button><span class="muted" id="meta"></span></nav>
+<div class="row"><h1 id="title"></h1><span class="status" id="grade"></span></div>
+<video id="player" controls muted playsinline preload="metadata"></video>
+<nav><button id="back">上一帧</button><button id="forward">下一帧</button><button id="slow">0.5 ×</button><button id="normal" class="on">1 ×</button><button id="loop" class="on">循环</button><a id="file" target="_blank">打开视频</a></nav>
+<p id="note"></p><p id="errors" class="mini"></p>
+<div class="content">
+<div><h2>同片成本与画面</h2><div id="compare" class="wrap"></div><p class="muted mini">新增 token 包含未命中输入、缓存写入和模型输出。含缓存总量另计。写入数按工具行为估算。中间场景不计完工。</p></div>
+<div><h2>复核位置</h2><div id="events"></div><p class="muted mini">点时间可跳转。几何代理重叠可能来自真实接触或空心器皿，需看画面判断。候选仍需人工确认。</p></div>
+</div>
+<details open><summary>整组结果与筛选成本</summary>
+<nav><select id="group"><option value="blind5">追加 6 条独立片段</option><option value="holdout4">首轮 10 条留出片段</option><option value="studio4">三条截图 · 修订版</option><option value="studio3">三条截图 · 六档对比</option><option value="contact5">三条截图与两条全身</option></select><span id="cohort" class="muted"></span></nav>
+<div id="levels" class="wrap"></div><p class="muted mini">每条候选的成本包含同档全部已完成样例的消耗。表中的画面值是排序参考，结合语义、轮廓和时序，不等同于合格率。展示片段经过挑选，不代表随机样本。</p></details>
+</main>
+<script>
+const el=id=>document.getElementById(id), player=el('player')
+let data,cur,index=0,rate=24
+const fmt=n=>n==null?'—':n.toLocaleString('zh-CN',{maximumFractionDigits:3})
+const esc=s=>String(s).replace(/[&<>"']/g,a=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[a]))
+function table(head,rows){return '<table><thead><tr>'+head.map(s=>'<th>'+esc(s)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(c=>'<tr>'+c.map(v=>'<td>'+esc(typeof v==='string'?v:fmt(v))+'</td>').join('')+'</tr>').join('')+'</tbody></table>'}
+function select(i){
+ index=(i+data.gallery.length)%data.gallery.length;cur=data.gallery[index]
+ el('case').value=index
+ history.replaceState(null,'','#'+cur.case)
+ el('title').textContent=cur.title
+ el('meta').textContent=cur.scope+'  ·  '+cur.stage+' / '+cur.mode+'  ·  '+cur.size.join(' × ')+'  ·  '+cur.frames+' 帧'
+ el('grade').textContent=({candidate:'初筛候选',review:'需复核',reject:'规格或内容未通过'})[cur.after?.grade]||'待检查'
+ el('note').textContent=cur.text
+ const warnings=[]
+ if(cur.old_state!=='旧版')warnings.push(cur.old_state==='旧版未交付'?'旧版未交付，只有原片和新版。':'中间为单独渲染的旧版开发快照，原任务当时尚未完成。')
+ if(cur.before?.flags?.length)warnings.push('旧版原文件有规格差异。')
+ if(cur.after?.flags?.length)warnings.push('新版原文件有规格差异，单独复核。')
+ if([cur.after,cur.before].some(r=>r?.cost_status==='lower_bound'))warnings.push('部分响应未返回用量，相关成本为下界。')
+ el('errors').textContent=warnings.join(' ')
+ player.src=cur.href;player.loop=el('loop').classList.contains('on')
+ player.playbackRate=el('slow').classList.contains('on')?.5:1
+ el('file').href=cur.href;let [n,d]=cur.fps.split('/').map(Number);rate=n/(d||1)
+ const fields=[['新增 token','new_tokens'],['含缓存总 token','logical_tokens'],['输出 token','output_tokens'],['模型请求','requests'],['工具调用','tool_calls'],['估计写入','writes'],['渲染命令','renders'],['全局语义','dino_global'],['局部特征','dino_local'],['轮廓重合','contour'],['时序与运动','temporal']]
+ el('compare').innerHTML=table(['项目','旧版','新版'],fields.map(([n,k])=>[n,...[cur.before,cur.after].map(x=>x?.cost?.[k]??x?.signals?.[k])]))
+ el('events').innerHTML=''
+ if(!cur.after?.evidence.length)el('events').textContent='已启用的检查没有标出高风险位置，仍需确认动作与器材。'
+ for(const x of cur.after?.evidence??[]){
+  let btn=document.createElement('button'),v=x.seconds??x.frame/rate
+  btn.textContent=(v||0).toFixed(2)+' s · '+x.reason+(x.frames?' · '+x.frames+' 帧':'')
+  const sub=document.createElement('small');sub.textContent=[x.id,x.detail].filter(Boolean).join('  ');btn.appendChild(sub)
+  btn.onclick=()=>{player.pause();player.currentTime=v;player.scrollIntoView({block:'nearest'})};el('events').appendChild(btn)
+ }
+}
+function metrics(){const g=data.results[el('group').value];el('cohort').textContent=g.scored+' / '+g.expected+' 已评分'
+ el('levels').innerHTML=table(['思考档','候选 / 已评分','新增 token / 条','请求 / 条','调用 / 条','新增 token / 候选','画面排序值'],Object.entries(g.levels).map(([level,r])=>[level,r.candidates+' / '+r.n,Math.round(r.mean.new_tokens),r.mean.requests,r.mean.tool_calls,r.cost_per_candidate,r.signals.rank]))}
+el('case').onchange=e=>select(+e.target.value)
+el('next').onclick=()=>select(index+1);el('prev').onclick=()=>select(index-1)
+for(const [s,delta] of [['forward',1],['back',-1]])el(s).onclick=()=>{player.pause();player.currentTime=Math.max(0,player.currentTime+delta/rate)}
+for(const [s,r] of [['slow',.5],['normal',1]])el(s).onclick=()=>{player.playbackRate=r;el('slow').classList.toggle('on',r===.5);el('normal').classList.toggle('on',r===1)}
+el('loop').onclick=()=>{player.loop=!player.loop;el('loop').classList.toggle('on',player.loop)}
+el('group').onchange=metrics
+fetch('results.json').then(r=>r.json()).then(j=>{
+ data=j;el('time').textContent=j.updated.slice(0,16).replace('T',' ')+' 北京时间'
+ for(const [i,g] of data.gallery.entries())el('case').add(new Option(String(i+1).padStart(2,'0')+'   '+g.title,i))
+ select(Math.max(0,data.gallery.findIndex(g=>g.case===location.hash.slice(1))));metrics()
+}).catch(e=>{el('errors').textContent=String(e)})
+</script></html>
